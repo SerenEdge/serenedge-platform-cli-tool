@@ -1,8 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CLI_VERSION_HEADER } from "./cli-version.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readConfig, recordAuthResult, setCurrentProject, writeConfig } from "./config.js";
+import { cliVersion } from "./api.js";
+import {
+  readConfig,
+  recordAuthResult,
+  recordMinCliVersion,
+  setCurrentProject,
+  writeConfig,
+} from "./config.js";
 import { buildStatus } from "./status.js";
 
 /** A temp repo (with a .git marker) mapped to `slug`. Caller removes it. */
@@ -138,6 +146,60 @@ describe("buildStatus", () => {
   it("reports unknown superpowers when no detector is given", async () => {
     const s = await buildStatus({ cwd: process.cwd(), offline: true });
     expect(s.superpowers).toBe("unknown");
+  });
+
+  it("online sends the CLI version and reports both versions (A-298)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: { name: "A", email: "a@b.c" },
+          cliVersion: cliVersion(),
+          minCliVersion: "99.0.0",
+          upToDate: false,
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    writeConfig({ url: "http://x", token: "t" });
+    const s = await buildStatus({ cwd: process.cwd(), offline: false });
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers[CLI_VERSION_HEADER]).toBe(cliVersion());
+    expect(s).toMatchObject({ cliVersion: cliVersion(), minCliVersion: "99.0.0", upToDate: false });
+    // Recorded, so the offline session hook can warn too.
+    expect(readConfig()?.minCliVersion).toBe("99.0.0");
+  });
+
+  it("offline compares against the last recorded server minimum", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    writeConfig({ url: "http://x", token: "t", minCliVersion: "99.0.0" });
+    const old = await buildStatus({ cwd: process.cwd(), offline: true });
+    expect(old).toMatchObject({
+      cliVersion: cliVersion(),
+      minCliVersion: "99.0.0",
+      upToDate: false,
+    });
+    recordMinCliVersion("0.0.1");
+    const current = await buildStatus({ cwd: process.cwd(), offline: true });
+    expect(current.upToDate).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("offline with nothing recorded does not guess", async () => {
+    writeConfig({ url: "http://x", token: "t" });
+    const s = await buildStatus({ cwd: process.cwd(), offline: true });
+    expect(s).toMatchObject({ cliVersion: cliVersion(), minCliVersion: null, upToDate: null });
+  });
+
+  it("recordMinCliVersion keeps the rest of the config", () => {
+    writeConfig({ url: "http://x", token: "t", projects: { a: "b" } });
+    recordMinCliVersion("1.4.0");
+    expect(readConfig()).toMatchObject({
+      url: "http://x",
+      projects: { a: "b" },
+      minCliVersion: "1.4.0",
+    });
   });
 
   it("reports what the injected detector says", async () => {

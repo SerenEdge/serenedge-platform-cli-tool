@@ -103,6 +103,9 @@ Only after the Head confirms:
   developer has left the project: the fix task is unassigned, and the Head
   assigns it and sets its points on the board. The Head can waive a
   recorded escape later from the task dialog on the board.
+  Then offer to write an `error` KB entry from what you found: the failing
+  step, the cause, and how it was fixed or avoided. Draft it, show the Head,
+  and write it with `write_kb` only if they agree.
 - **`interaction` or `environment`:** draft the fix task through
   `/serenedge:plan`, with the failing step and the evidence in its
   description (`ciChange` for an environment fix).

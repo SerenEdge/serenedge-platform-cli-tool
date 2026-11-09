@@ -18,6 +18,10 @@ You are working through the SerenEdge delivery platform. Do this in order:
    choose a task: prefer one already `assigned` to you. If none is, call
    `list_ready_tasks` (it lists unclaimed `ready` tasks, highest points first; on a project without points, soonest due date first,
    which `list_my_tasks` does not) and take the first.
+   A task with `manual_work: true` is claimed on the board, never by you:
+   show it with the label "manual work" and its board link
+   (`<app URL>/projects/<project>/board?task=<KEY>`), do not call
+   `claim_task` on it, and pick the next task without manual work instead.
 3. If the chosen task is `ready`, call `claim_task` with its key. If that
    fails (claim cap reached, an overdue task in hand, join gates not
    accepted), tell the user exactly what the error said and stop.

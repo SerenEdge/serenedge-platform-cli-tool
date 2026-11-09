@@ -23,7 +23,8 @@ MCP server is configured (`serenedge mcp`).
   (`propose_kb`), commit (`<KEY>: short imperative summary`, no AI or agent
   attribution), push, open the PR into the task's `target_branch` with
   `gh pr create`, then call `submit_for_review` with the key, a 3 to 6
-  sentence summary and the PR URL.
+  sentence summary, the PR URL and `dodChecks` (one `{ item, evidence }` per
+  unticked `- [ ]` definition-of-done line).
 - Never commit to the default branch or `dev`. Never touch a task that is not
   yours.
 - If you cannot go on, call `flag_blocked` with a specific reason. Reviewers
@@ -47,5 +48,8 @@ MCP server is configured (`serenedge mcp`).
 
 ### Rules
 
-- Manual steps in a task are for a person. Do not perform them.
+- Manual steps in a task are for a person. Do not perform them. Auto Mode never claims
+  a task with manual steps: claim it on the board, finish each step with its
+  proof, and a different reviewer verifies it step by step. Tasks with manual
+  work, security flags or CI changes always get a human review.
 - Never commit secrets or `.env` files. No new dependencies without asking.

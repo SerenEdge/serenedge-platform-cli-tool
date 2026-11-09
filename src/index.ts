@@ -11,8 +11,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import * as p from "@clack/prompts";
+import { cliTooOldMessage } from "./cli-version.js";
 import { Command } from "commander";
 import {
   AGENT_NAMES,
@@ -23,6 +23,7 @@ import {
   mergeMcpServer,
   resolveAgent,
 } from "./agents.js";
+import { agentFetch, cliVersion, PACKAGE_ROOT } from "./api.js";
 import { runCi } from "./ci.js";
 import {
   clearConfig,
@@ -32,6 +33,7 @@ import {
   currentProject,
   readConfig,
   recordAuthResult,
+  recordMinCliVersion,
   repoRoot,
   setCurrentProject,
   writeConfig,
@@ -45,25 +47,7 @@ import {
 import { buildStatus } from "./status.js";
 import { detectSuperpowers, SUPERPOWERS_INSTALL } from "./superpowers.js";
 
-/** `dist/index.js` when bundled, `src/index.ts` from source: both sit one
- * directory below the package root, so the same relative walk works for each. */
-const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-
 const PLUGINS_DIR = join(PACKAGE_ROOT, "plugins");
-
-/**
- * Read from package.json at runtime rather than hardcoded: the published
- * package and this repo's workspace copy carry different version numbers, and
- * `serenedge --version` is how a user tells the two builds apart.
- */
-function cliVersion(): string {
-  try {
-    const raw = readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8");
-    return (JSON.parse(raw) as { version?: string }).version ?? "unknown";
-  } catch {
-    return "unknown";
-  }
-}
 
 /**
  * Records what an authenticated response says about the stored token, so
@@ -104,7 +88,7 @@ async function login(opts: { url?: string }): Promise<void> {
   const url = (opts.url ?? DEFAULT_URL).replace(/\/$/, "");
   p.intro("serenedge login");
 
-  const codeRes = await fetch(`${url}/api/device/code`, { method: "POST" });
+  const codeRes = await agentFetch(`${url}/api/device/code`, { method: "POST" });
   if (!codeRes.ok) {
     p.cancel(`Could not reach ${url} (${codeRes.status})`);
     process.exit(1);
@@ -120,7 +104,7 @@ async function login(opts: { url?: string }): Promise<void> {
   const deadline = Date.now() + code.expires_in * 1000;
   while (Date.now() < deadline) {
     await sleep(code.interval * 1000);
-    const tokenRes = await fetch(`${url}/api/device/token`, {
+    const tokenRes = await agentFetch(`${url}/api/device/token`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-device-name": deviceName() },
       body: JSON.stringify({ device_code: code.device_code }),
@@ -133,7 +117,7 @@ async function login(opts: { url?: string }): Promise<void> {
       // Cache the user so `status --offline` can name them without a request.
       let user: { name: string | null; email: string } | null = null;
       try {
-        const meRes = await fetch(`${url}/api/agent/me`, {
+        const meRes = await agentFetch(`${url}/api/agent/me`, {
           headers: { authorization: `Bearer ${body.access_token}` },
         });
         if (meRes.ok) ({ user } = (await meRes.json()) as { user: typeof user });
@@ -169,7 +153,7 @@ async function whoami(): Promise<void> {
     console.error("Not signed in. Run `serenedge login`.");
     process.exit(1);
   }
-  const res = await fetch(`${config.url}/api/agent/me`, {
+  const res = await agentFetch(`${config.url}/api/agent/me`, {
     headers: { authorization: `Bearer ${config.token}` },
   });
   noteAuth(res, config.url, config.url);
@@ -181,8 +165,9 @@ async function whoami(): Promise<void> {
     console.error(`Request failed (${res.status})`);
     process.exit(1);
   }
-  const { user } = (await res.json()) as {
+  const { user, updateMessage } = (await res.json()) as {
     user: { email: string; name: string | null; username: string | null } | null;
+    updateMessage?: string;
   };
   if (!user) {
     console.error("No user for this token.");
@@ -190,6 +175,8 @@ async function whoami(): Promise<void> {
   }
   console.log(user.name ?? (user.username ? `@${user.username}` : user.email));
   console.log(user.email);
+  // `/api/agent/me` answers an old CLI too, and says so (A-298).
+  if (updateMessage) console.error(updateMessage);
 }
 
 async function envCheck(opts: { project?: string; env?: string; url?: string }): Promise<void> {
@@ -203,7 +190,7 @@ async function envCheck(opts: { project?: string; env?: string; url?: string }):
     process.exit(1);
   }
   const base = (opts.url ?? config.url).replace(/\/$/, "");
-  const res = await fetch(
+  const res = await agentFetch(
     `${base}/api/agent/env/required?project=${encodeURIComponent(opts.project)}&env=${encodeURIComponent(
       opts.env,
     )}`,
@@ -242,7 +229,7 @@ async function updateCmd(id: string, opts: { set?: string; url?: string }): Prom
 
   if (opts.set !== undefined) {
     const body = opts.set === "-" ? readFileSync(0, "utf8") : readFileSync(opts.set, "utf8");
-    const res = await fetch(endpoint, {
+    const res = await agentFetch(endpoint, {
       method: "POST",
       headers: { ...authHeader, "content-type": "application/json" },
       body: JSON.stringify({ body }),
@@ -259,7 +246,7 @@ async function updateCmd(id: string, opts: { set?: string; url?: string }): Prom
     return;
   }
 
-  const res = await fetch(endpoint, { headers: authHeader });
+  const res = await agentFetch(endpoint, { headers: authHeader });
   noteAuth(res, base, config.url);
   const json = (await res.json().catch(() => ({}))) as {
     error?: string;
@@ -315,6 +302,8 @@ async function mcp(): Promise<void> {
     (ok) => {
       recordAuthResult(ok);
     },
+    // One version source: the MCP server ships in this bundle (A-298).
+    { version: cliVersion(), onMinCliVersion: recordMinCliVersion },
   );
 }
 
@@ -347,8 +336,23 @@ async function statusCmd(opts: { json?: boolean; offline?: boolean }): Promise<v
   const who = payload.user?.name ?? payload.user?.email ?? "unknown user";
   console.log(`Signed in as ${who} at ${payload.url}`);
   console.log(payload.project ? `Project: ${payload.project}` : "No project mapped to this repo.");
+  printVersions(payload);
   if (payload.superpowers === "missing") {
     console.log(`Superpowers plugin: missing. Install it with \`${SUPERPOWERS_INSTALL}\`.`);
+  }
+}
+
+/** Both versions, and the self-update line when this CLI is too old (A-298). */
+function printVersions(payload: {
+  cliVersion: string;
+  minCliVersion: string | null;
+  upToDate: boolean | null;
+}): void {
+  console.log(
+    `CLI version: ${payload.cliVersion} (server minimum: ${payload.minCliVersion ?? "unknown"})`,
+  );
+  if (payload.upToDate === false && payload.minCliVersion) {
+    console.log(cliTooOldMessage(payload.cliVersion, payload.minCliVersion));
   }
 }
 
@@ -367,12 +371,16 @@ async function fetchProjects(): Promise<AgentProject[]> {
     console.error("Not signed in. Run `serenedge login`.");
     process.exit(1);
   }
-  const res = await fetch(`${config.url.replace(/\/$/, "")}/api/agent/projects`, {
+  const res = await agentFetch(`${config.url.replace(/\/$/, "")}/api/agent/projects`, {
     headers: { authorization: `Bearer ${config.token}` },
   });
   noteAuth(res, config.url, config.url);
   if (!res.ok) {
-    console.error(`Could not list projects (${res.status})`);
+    // A 426 (CLI too old) says to self-update in `error`; show it as is.
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    console.error(
+      res.status === 426 && body.error ? body.error : `Could not list projects (${res.status})`,
+    );
     process.exit(1);
   }
   const { projects } = (await res.json()) as { projects: AgentProject[] };
@@ -457,12 +465,17 @@ async function repoInitCmd(opts: { project?: string; dryRun?: boolean }): Promis
     process.exit(1);
   }
   const base = config.url.replace(/\/$/, "");
-  const res = await fetch(`${base}/api/agent/projects/${encodeURIComponent(slug)}/summary`, {
+  const res = await agentFetch(`${base}/api/agent/projects/${encodeURIComponent(slug)}/summary`, {
     headers: { authorization: `Bearer ${config.token}` },
   });
   noteAuth(res, config.url, config.url);
   if (!res.ok) {
-    console.error(`Could not load project "${slug}" (${res.status})`);
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    console.error(
+      res.status === 426 && body.error
+        ? body.error
+        : `Could not load project "${slug}" (${res.status})`,
+    );
     process.exit(1);
   }
   const { project } = (await res.json()) as {
@@ -796,7 +809,6 @@ repo
   .description("Report whether the SerenEdge block is present and current")
   .option("--json", "Machine-readable output")
   .action(repoStatusCmd);
-
 
 program.parseAsync().catch((error) => {
   console.error(error instanceof Error ? error.message : error);

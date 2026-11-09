@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REVIEW_CONFIG_PATH } from "./review-config.js";
 
 // Pure rules for the local CI gate. No node imports: this barrel is browser
 // and Edge safe. Callers hash `fingerprintInput` with SHA-256 themselves.
@@ -49,6 +50,12 @@ export const ciReportInputSchema = z
     durationMs: z.number().int().min(0),
     cliVersion: z.string().min(1).max(64),
     os: z.string().min(1).max(64),
+    // A-290: `diffFingerprint` of `git diff <merge-base>...HEAD`. Older CLIs
+    // send none; their reports then count only for their own head.
+    diffFingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullish(),
   })
   // A pass must be consistent: every step passed and there is no excerpt.
   .superRefine((r, ctx) => {
@@ -146,7 +153,7 @@ export function ciOverlap(input: {
   sharedFiles: string[];
 }): { overlap: false } | { overlap: true; paths: string[] } {
   const task = new Set(input.taskChanged);
-  const patterns = [...input.ciFiles, ...input.sharedFiles, CI_CONFIG_PATH];
+  const patterns = [...input.ciFiles, ...input.sharedFiles, CI_CONFIG_PATH, REVIEW_CONFIG_PATH];
   const hits = new Set<string>();
   for (const p of input.devChanged) {
     if (task.has(p) || patterns.some((pat) => matchesPattern(p, pat))) hits.add(p);

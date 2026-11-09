@@ -26,6 +26,21 @@ export type ProjectWriter = (slug: string) => void;
  */
 export type AuthResultWriter = (ok: boolean) => void;
 
+/**
+ * Who is calling (A-298). The MCP server ships inside the serenedge CLI
+ * bundle, so its version is the CLI's: the CLI reads it from its own
+ * package.json and passes it in, one version source for both.
+ * `onMinCliVersion` hands the server's minimum back to the CLI, which records
+ * it in config.json so the local-only session hook can warn about an old CLI.
+ */
+export type ClientInfo = {
+  version: string;
+  onMinCliVersion?: (minCliVersion: string) => void;
+};
+
+/** Must equal CLI_VERSION_HEADER in @serenedge/shared (the CLI tests check). */
+export const CLI_VERSION_HEADER = "x-serenedge-cli-version";
+
 /** One entry of `GET /api/agent/projects` (A-080), declared once. */
 export type AgentProject = {
   slug: string;
@@ -62,8 +77,9 @@ function errorResult(message: string) {
 async function callApi(
   ctx: ServerContext,
   path: string,
-  init?: { method?: string; body?: unknown },
-  onAuthResult?: AuthResultWriter,
+  init: { method?: string; body?: unknown } | undefined,
+  onAuthResult: AuthResultWriter | undefined,
+  clientInfo: ClientInfo,
 ): Promise<ApiResult> {
   const base = ctx.url.replace(/\/$/, "");
   let res: Response;
@@ -72,6 +88,7 @@ async function callApi(
       method: init?.method ?? "GET",
       headers: {
         authorization: `Bearer ${ctx.token}`,
+        [CLI_VERSION_HEADER]: clientInfo.version,
         ...(init?.body ? { "content-type": "application/json" } : {}),
       },
       body: init?.body ? JSON.stringify(init.body) : undefined,
@@ -92,6 +109,14 @@ async function callApi(
     onAuthResult?.(false);
     return { ok: false, error: NOT_SIGNED_IN };
   }
+  // 426: this CLI is older than the server accepts. The error already says
+  // to run serenedge self-update; the minimum is recorded for the session hook.
+  const fields = (json && typeof json === "object" ? json : {}) as {
+    minVersion?: unknown;
+    minCliVersion?: unknown;
+  };
+  const min = res.status === 426 ? fields.minVersion : fields.minCliVersion;
+  if (typeof min === "string") clientInfo.onMinCliVersion?.(min);
   if (!res.ok) {
     // Anything else (500, 404, a rate limit) says nothing about the token, so
     // it neither sets nor clears the recorded rejection.
@@ -108,9 +133,10 @@ async function callApi(
 export function buildServer(
   resolve: ContextResolver,
   writeProject: ProjectWriter,
-  onAuthResult?: AuthResultWriter,
+  onAuthResult: AuthResultWriter | undefined,
+  clientInfo: ClientInfo,
 ): McpServer {
-  const server = new McpServer({ name: "serenedge", version: "0.0.0" });
+  const server = new McpServer({ name: "serenedge", version: clientInfo.version });
 
   /** Resolves context or returns the tool error to hand straight back. */
   function ctx(): ServerContext | { error: string } {
@@ -121,7 +147,7 @@ export function buildServer(
   async function api(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResult> {
     const c = ctx();
     if ("error" in c) return { ok: false, error: c.error };
-    return callApi(c, path, init, onAuthResult);
+    return callApi(c, path, init, onAuthResult, clientInfo);
   }
 
   /**
@@ -131,7 +157,7 @@ export function buildServer(
   async function fetchProjects(
     c: ServerContext,
   ): Promise<{ ok: true; projects: AgentProject[] } | { ok: false; error: string }> {
-    const res = await callApi(c, "/api/agent/projects", undefined, onAuthResult);
+    const res = await callApi(c, "/api/agent/projects", undefined, onAuthResult, clientInfo);
     if (!res.ok) return res;
     const { projects = [] } = res.data as { projects?: AgentProject[] };
     return { ok: true, projects };
@@ -149,7 +175,8 @@ export function buildServer(
   server.registerTool(
     "list_my_tasks",
     {
-      description: "List tasks assigned to you, optionally filtered to one project slug.",
+      description:
+        "List tasks assigned to you, optionally filtered to one project slug. Rows carry manual_work; a task with manual_work true is run on the board by a person, so skip it.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
@@ -167,16 +194,22 @@ export function buildServer(
     "list_ready_tasks",
     {
       description:
-        "List ready tasks nobody holds yet and you may claim (highest points first), optionally for one project slug. list_my_tasks only shows tasks already assigned to you; use this to find new work, then claim_task.",
-      inputSchema: { project: z.string().optional() },
+        "List ready tasks nobody holds yet and you may claim (highest points first), optionally for one project slug. list_my_tasks only shows tasks already assigned to you; use this to find new work, then claim_task. Rows carry manual_work and manual_hours; tasks with manual_work true are sorted last and must be claimed on the board, not with claim_task. Auto Mode passes forAutoMode: true, which leaves out tasks with manual work entirely (excludeManual defaults to forAutoMode).",
+      inputSchema: {
+        project: z.string().optional(),
+        forAutoMode: z.boolean().optional(),
+        excludeManual: z.boolean().optional(),
+      },
     },
-    async ({ project }) => {
+    async ({ project, forAutoMode, excludeManual }) => {
       const c = ctx();
       if ("error" in c) return errorResult(c.error);
       const slug = project ?? c.project;
-      const res = await api(
-        `/api/agent/ready-tasks${slug ? `?project=${encodeURIComponent(slug)}` : ""}`,
-      );
+      const query = new URLSearchParams();
+      if (slug) query.set("project", slug);
+      if (excludeManual ?? forAutoMode === true) query.set("excludeManual", "1");
+      const qs = query.toString();
+      const res = await api(`/api/agent/ready-tasks${qs ? `?${qs}` : ""}`);
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
   );
@@ -197,7 +230,7 @@ export function buildServer(
     "claim_task",
     {
       description:
-        "Claim a ready task by key. Fails if you are at the claim cap or hold an overdue task.",
+        "Claim a ready task by key. Fails if you are at the claim cap or hold an overdue task. Refused (409, with the board link) for a task with manual work (manual_work true): a person claims those on the board so the time box starts there.",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -242,28 +275,27 @@ export function buildServer(
     "submit_for_review",
     {
       description:
-        "Move your task to in_review with a short summary. The KB contribution gate (A-033) runs first; pass kbWaiverReason to waive the KB proposal requirement when the work genuinely has no such change. prUrl is required: open the pull request for the task branch first and pass its URL, which the reviewer opens from the review card.",
+        'Move your task to in_review with a short summary. The KB contribution gate (A-033) runs first; pass kbWaiverReason to waive the KB proposal requirement when the work genuinely has no such change. prUrl is required: open the pull request for the task branch first and pass its URL, which the reviewer opens from the review card. dodChecks confirms the Definition of Done: one { item, evidence } per unticked "- [ ]" line, item being that line\'s text and evidence one line (at least 3 characters) saying how you checked it; the reviewer sees them, and an unconfirmed item is refused by name. dependsOnKeys lists the keys of other tasks in this project this work depends on (an unknown key is refused); the reviewer sees them. kbReconfirm lists KB entry keys whose codePaths match files your pull request changed and that you did not edit, when they are still accurate (otherwise the submit is refused naming the stale keys). The server also refuses a pull request over the project changed-lines limit (lockfiles excluded) unless the plan allowed it, and a change to sensitive paths (migrations, dependency manifests, Docker, .env, CI or the paths the project lists) moves the task to human review.',
       inputSchema: {
         key: z.string(),
         summary: z.string(),
         kbWaiverReason: z.string().optional(),
         prUrl: z.string(),
-        dodChecks: z
-          .array(z.object({ item: z.string(), evidence: z.string() }))
-          .optional()
-          .describe(
-            "One entry per definition-of-done item: the item text exactly as written, and the evidence that it is met.",
-          ),
+        dodChecks: z.array(z.object({ item: z.string(), evidence: z.string().min(3) })).optional(),
+        dependsOnKeys: z.array(z.string()).optional(),
+        kbReconfirm: z.array(z.string()).optional(),
       },
     },
-    async ({ key, summary, kbWaiverReason, prUrl, dodChecks }) => {
+    async ({ key, summary, kbWaiverReason, prUrl, dodChecks, dependsOnKeys, kbReconfirm }) => {
       const res = await api(`/api/agent/tasks/${encodeURIComponent(key)}/submit`, {
         method: "POST",
         body: {
           summary,
           prUrl,
           ...(kbWaiverReason ? { kbWaiverReason } : {}),
-          ...(dodChecks ? { dodChecks } : {}),
+          ...(dodChecks && dodChecks.length > 0 ? { dodChecks } : {}),
+          ...(dependsOnKeys && dependsOnKeys.length > 0 ? { dependsOnKeys } : {}),
+          ...(kbReconfirm && kbReconfirm.length > 0 ? { kbReconfirm } : {}),
         },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
@@ -287,6 +319,28 @@ export function buildServer(
   );
 
   server.registerTool(
+    "delete_task",
+    {
+      description:
+        "Delete a task that has not been started, for example a placeholder that was merged into another task. Requires plan.write (the Project Head, the owner or an admin). A backlog, ready, blocked or assigned task can be deleted; an in_progress, in_review or done task is refused. A task other tasks depend on is refused and the dependents are named; pass detach_dependents:true to delete it and drop those dependencies in the same step. Everything that references the task goes with it (dependencies, manual steps, thread, PR rows, reviews, KB task links, notifications), project statuses are recomputed and the delete is written to the audit log. This cannot be undone. Defaults to the current project.",
+      inputSchema: {
+        key: z.string(),
+        project: z.string().optional(),
+        detach_dependents: z.boolean().optional(),
+      },
+    },
+    async ({ key, project, detach_dependents }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api(
+        `/api/agent/projects/${encodeURIComponent(picked.slug)}/tasks/${encodeURIComponent(key)}/delete`,
+        { method: "POST", body: { detach_dependents: detach_dependents ?? false } },
+      );
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
     "get_review_queue",
     {
       description:
@@ -305,7 +359,7 @@ export function buildServer(
     "get_review_context",
     {
       description:
-        "Reviewer: everything needed to judge one task. Its bundle, the developer's summary, live PR state and check runs, the diff (truncated past 3000 lines), head_sha, the merge guard result and auto_mode. Pass head_sha to approve_and_merge.",
+        "Reviewer: everything needed to judge one task. Its bundle, the developer's summary, live PR state and check runs, the diff (truncated past 3000 lines), head_sha, the merge guard result and auto_mode, plus review_lane and lane_reasons (a human-lane task is never approved by an agent), sensitive_paths_touched (each { group, path }) and declared_dependencies (the keys given at submit). Pass head_sha to approve_and_merge.",
       inputSchema: { project: z.string().optional(), task: z.string() },
     },
     async ({ project, task }) => {
@@ -322,20 +376,27 @@ export function buildServer(
     "approve_and_merge",
     {
       description:
-        "Reviewer, Auto Mode only (needs task.review and pr.merge). Approves and merges the task's PR once every guard passes: Auto Mode on, task in review, PR open against the task's target branch, head unchanged since get_review_context (pass its head_sha), no conflicts, the platform check and every CI check passed, the local CI report passed for the head (or a quick report after a rebase), hygiene gate met. A task that changes CI is never merged here: use comment_review. Nothing merges if any fails; the failures come back.",
+        "Reviewer, Auto Mode only (needs task.review and pr.merge). Approves and merges the task's PR once every guard passes: Auto Mode on, task in review, PR open against the task's target branch, head unchanged since get_review_context (pass its head_sha), no conflicts, the platform check and every CI check passed, the local CI report passed for the head (or a quick report after a rebase), hygiene gate met. A task that waived its KB requirement is refused until you pass kbWaiverAccepted: true, which says you read the waiver reason (in the context bundle) and accept it. A task that changes CI is never merged here: use comment_review. Nothing merges if any fails; the failures come back.",
       inputSchema: {
         project: z.string().optional(),
         task: z.string(),
         headSha: z.string(),
         summary: z.string(),
+        kbWaiverAccepted: z.boolean().optional(),
       },
     },
-    async ({ project, task, headSha, summary }) => {
+    async ({ project, task, headSha, summary, kbWaiverAccepted }) => {
       const picked = pickProject(project);
       if ("error" in picked) return errorResult(picked.error);
       const res = await api("/api/agent/review/merge", {
         method: "POST",
-        body: { project: picked.slug, task, headSha, summary },
+        body: {
+          project: picked.slug,
+          task,
+          headSha,
+          summary,
+          ...(kbWaiverAccepted !== undefined ? { kbWaiverAccepted } : {}),
+        },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
@@ -392,13 +453,33 @@ export function buildServer(
     "ask_task_question",
     {
       description:
-        "Post a question on a task's Q&A thread. Notifies the Architect. Requires full visibility of the task.",
-      inputSchema: { key: z.string(), text: z.string() },
+        "Post a question on a task's Q&A thread. Notifies the Architect. Requires full visibility of the task. Set blocking: true when the work cannot be merged until it is answered: the task then cannot merge while the question is open. To record something already decided, use record_decision, not a question.",
+      inputSchema: { key: z.string(), text: z.string(), blocking: z.boolean().optional() },
     },
-    async ({ key, text }) => {
+    async ({ key, text, blocking }) => {
       const res = await api(`/api/agent/tasks/${encodeURIComponent(key)}/thread`, {
         method: "POST",
-        body: { text },
+        body: blocking === undefined ? { text } : { text, blocking },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "record_decision",
+    {
+      description:
+        "Record a decision on a task's thread (for example one made or relayed on the Project Head's behalf). It is stored as a decision, never as an open question, and logged on the task's activity. kbKey optionally names an existing knowledge base entry the decision refers to. Requires full visibility of the task.",
+      inputSchema: {
+        key: z.string(),
+        decision: z.string().min(5).max(2000),
+        kbKey: z.string().optional(),
+      },
+    },
+    async ({ key, decision, kbKey }) => {
+      const res = await api(`/api/agent/tasks/${encodeURIComponent(key)}/decision`, {
+        method: "POST",
+        body: kbKey ? { decision, kbKey } : { decision },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
@@ -412,6 +493,19 @@ export function buildServer(
     },
     async ({ key }) => {
       const res = await api(`/api/agent/tasks/${encodeURIComponent(key)}/thread`);
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "get_task_activity",
+    {
+      description:
+        "Read a task's activity timeline, oldest first: every gate it passed (claim, start, submit, CI, dod, merge attempts and holds, blocks, rework, dependency and link changes, messages, KB writes, points), with the actor kind (user, agent, system, github, client). The Project Head, the Owner, an admin or a reviewer gets the full view; the task's assignee gets their own view without private data fields. Anyone else is refused.",
+      inputSchema: { key: z.string() },
+    },
+    async ({ key }) => {
+      const res = await api(`/api/agent/task-activity?key=${encodeURIComponent(key)}`);
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
   );
@@ -542,6 +636,7 @@ export function buildServer(
             "environment",
             "error",
             "glossary",
+            "setup",
           ])
           .optional(),
         task: z.string().optional(),
@@ -579,7 +674,7 @@ export function buildServer(
     "propose_kb",
     {
       description:
-        "Write a knowledge-base change linked to the current task. Most changes go live immediately, attributed to this task, and other developers' agents can find them at once; the reviewer sees them with the task and can revert them. Omit entryKey for a new entry; set it to change an existing one, and then baseVersion (the version you got from read_kb) is required: if the entry changed since, the write is refused with the current body so you can merge and resubmit. Changes to a convention, and any deprecation (deprecate: true with entryKey), are not live: they wait for a kb.approve holder. An interface entry must carry an ## Endpoints section or it is rejected. A new entry must be connected to something before submit_for_review: a [[wikilink]] in its body or a link_kb edge.",
+        "Write a knowledge-base change linked to the current task. Most changes go live immediately, attributed to this task, and other developers' agents can find them at once; the reviewer sees them with the task and can revert them. Omit entryKey for a new entry; set it to change an existing one, and then baseVersion (the version you got from read_kb) is required: if the entry changed since, the write is refused with the current body so you can merge and resubmit. Changes to a convention, and any deprecation (deprecate: true with entryKey), are not live: they wait for a kb.approve holder. An interface entry must carry an ## Endpoints section, and a setup entry its four setup headings, or it is rejected. Set codePaths (globs such as apps/web/src/app/api/**) on interface, decision and setup entries to name the code they describe: a later task that changes a matching file must edit the entry or pass kbReconfirm at submit. A new entry must be connected to something before submit_for_review: a [[wikilink]] in its body or a link_kb edge.",
       inputSchema: {
         taskKey: z.string(),
         type: z.enum([
@@ -590,6 +685,7 @@ export function buildServer(
           "environment",
           "error",
           "glossary",
+          "setup",
         ]),
         title: z.string(),
         body: z.string(),
@@ -597,9 +693,10 @@ export function buildServer(
         baseVersion: z.number().int().positive().optional(),
         deprecate: z.boolean().optional(),
         diff: z.string().optional(),
+        codePaths: z.array(z.string()).optional(),
       },
     },
-    async ({ taskKey, type, title, body, entryKey, baseVersion, deprecate, diff }) => {
+    async ({ taskKey, type, title, body, entryKey, baseVersion, deprecate, diff, codePaths }) => {
       const res = await api("/api/agent/kb/proposals", {
         method: "POST",
         body: {
@@ -611,6 +708,7 @@ export function buildServer(
           ...(baseVersion !== undefined ? { baseVersion } : {}),
           ...(deprecate ? { deprecate } : {}),
           ...(diff ? { diff } : {}),
+          ...(codePaths ? { codePaths } : {}),
         },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
@@ -632,6 +730,7 @@ export function buildServer(
           "environment",
           "error",
           "glossary",
+          "setup",
         ]),
         title: z.string(),
         body: z.string(),
@@ -639,9 +738,20 @@ export function buildServer(
         baseVersion: z.number().int().positive().optional(),
         deprecate: z.boolean().optional(),
         changeNote: z.string(),
+        codePaths: z.array(z.string()).optional(),
       },
     },
-    async ({ project, type, title, body, entryKey, baseVersion, deprecate, changeNote }) => {
+    async ({
+      project,
+      type,
+      title,
+      body,
+      entryKey,
+      baseVersion,
+      deprecate,
+      changeNote,
+      codePaths,
+    }) => {
       const picked = pickProject(project);
       if ("error" in picked) return errorResult(picked.error);
       const res = await api("/api/agent/kb/write", {
@@ -655,6 +765,7 @@ export function buildServer(
           ...(entryKey ? { entryKey } : {}),
           ...(baseVersion !== undefined ? { baseVersion } : {}),
           ...(deprecate ? { deprecate } : {}),
+          ...(codePaths ? { codePaths } : {}),
         },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
@@ -919,7 +1030,7 @@ export function buildServer(
     "submit_plan",
     {
       description:
-        "Validate a project plan (milestones, tasks, conventions) and diff it against existing tasks. apply:false (default) is a dry run - review the diff, then call again with apply:true (requires plan.write) to create/update the tasks, dependencies, env vars and KB entries. On a project that uses points (get_project_summary features.points), every new task must be priceable: give it manualEffort and agentEffort (1 to 5) or points, otherwise it is rejected. On a project without points, effort and points are ignored. On a project's first plan every kbSeed and convention must [[wikilink]] another seed or convention (the KB concept map), or the plan is rejected; later plans return kb_warnings for unconnected seeds and dangling links instead. On a project with a linked repo, a task may set ciFoundation:true (the CI foundation task: it adds .serenedge/ci.json, a local CI command and a GitHub workflow; it is always a deploy task and a CI change) or ciChange:true (a task that changes the CI files); both apply only to new tasks, and a person reviews and merges such tasks. The first plan must have exactly one ciFoundation task, and on apply every other new task depends on it, so it must not depend on a task of the same plan; a later plan is rejected the same way while the target branch has no .serenedge/ci.json and no open foundation task exists. To plan the work for a client revision request, pass revision (e.g. REV-3, needs revision.plan): the new tasks are then created as revision tasks paid from the revision budget (revision points), and the request moves to planned. A revision plan may only add new tasks. Defaults to the current project.",
+        'Validate a project plan (milestones, tasks, conventions) and diff it against existing tasks. Every plan object is strict: an unknown key is an error naming it. Each task needs description, acceptanceCriteria, definitionOfDone, estimateHours, securityNotes and (unless type manual) agentPrompt; optional securityFlags, reviewLane:"human", testedBy (test task tempIds) and allowLarge. Manual steps take title, instructions, owner, accountOwner, proof, envVarName, reviewCheck and hours. readinessScore is not accepted: the server scores readiness. apply:false (default) is a dry run - review the diff and the summary (task count, manual work and hours, tasks that need a human reviewer and why, security-flagged tasks, total hours, dev and ui tasks with no test task, and a readiness score per task), then call again with apply:true (requires plan.write) to create/update the tasks, dependencies, env vars and KB entries. On a project that uses points (get_project_summary features.points), every new task must be priceable: give it manualEffort and agentEffort (1 to 5) or points, otherwise it is rejected. On a project without points, effort and points are ignored. On a project\'s first plan every kbSeed and convention must [[wikilink]] another seed or convention (the KB concept map), or the plan is rejected; later plans return kb_warnings for unconnected seeds and dangling links instead. On a project with a linked repo, a task may set ciFoundation:true (the CI foundation task: it adds .serenedge/ci.json, a local CI command and a GitHub workflow; it is always a deploy task and a CI change) or ciChange:true (a task that changes the CI files). A task whose description, agentPrompt, acceptanceCriteria, definitionOfDone or manual steps name a CI file (.serenedge/, .github/workflows/ or a ci.json files entry) is planned as a CI change unless it sets ciChange:false, and ci_warnings lists each such task. ciFoundation applies only to new tasks; ciChange can be turned on by an update but never off. A person reviews and merges such tasks. The first plan must have exactly one ciFoundation task, and on apply every other new task depends on it, so it must not depend on a task of the same plan; a later plan is rejected the same way while the target branch has no .serenedge/ci.json and no open foundation task exists. To plan the work for a client revision request, pass revision (e.g. REV-3, needs revision.plan): the new tasks are then created as revision tasks paid from the revision budget (revision points), and the request moves to planned. A revision plan may only add new tasks. Defaults to the current project.',
       inputSchema: {
         project: z.string().optional(),
         plan: z.any(),
@@ -1066,14 +1177,35 @@ export function buildServer(
     "serenedge_status",
     {
       description:
-        "Whether this machine is signed in, as whom, and which project this repo maps to.",
+        "Whether this machine is signed in, as whom, and which project this repo maps to. Also this CLI's version against the server's minimum: when upToDate is false, tell the user the update line (run serenedge self-update and restart the agent session), because other tools are refused until then.",
       inputSchema: {},
     },
     async () => {
       const c = ctx();
-      if ("error" in c) return textResult({ signedIn: false, reason: c.error });
+      if ("error" in c) {
+        return textResult({ signedIn: false, reason: c.error, cliVersion: clientInfo.version });
+      }
+      // `/api/agent/me` answers any CLI version (A-298), so this works for an
+      // old CLI too and is how it learns it must update.
+      const me = await callApi(c, "/api/agent/me", undefined, onAuthResult, clientInfo);
+      const server = me.ok
+        ? (me.data as { minCliVersion?: string; upToDate?: boolean; updateMessage?: string })
+        : null;
       // Never include the token.
-      return textResult({ signedIn: true, url: c.url, user: c.user, project: c.project });
+      return textResult({
+        // A 401 here means the stored token is dead, not that the host is down.
+        signedIn: me.ok || me.error !== NOT_SIGNED_IN,
+        url: c.url,
+        user: c.user,
+        project: c.project,
+        cliVersion: clientInfo.version,
+        minCliVersion: server?.minCliVersion ?? null,
+        upToDate: typeof server?.upToDate === "boolean" ? server.upToDate : null,
+        ...(server?.upToDate === false && server.updateMessage
+          ? { update: server.updateMessage }
+          : {}),
+        ...(me.ok ? {} : { versionCheck: me.error }),
+      });
     },
   );
 
@@ -1084,8 +1216,9 @@ export function buildServer(
 export async function startStdioServer(
   resolve: ContextResolver,
   writeProject: ProjectWriter,
-  onAuthResult?: AuthResultWriter,
+  onAuthResult: AuthResultWriter | undefined,
+  clientInfo: ClientInfo,
 ): Promise<void> {
-  const server = buildServer(resolve, writeProject, onAuthResult);
+  const server = buildServer(resolve, writeProject, onAuthResult, clientInfo);
   await server.connect(new StdioServerTransport());
 }

@@ -33,8 +33,12 @@ Wrap up the task you have been working on:
    user to install it (`claude plugin install superpowers@claude-plugins-official`)
    and stop.
 2. Make sure every item in the task's `definition_of_done` is satisfied. Call
-   `get_task` again if you need to re-read it. Any GitHub-style checkbox left
-   as `- [ ]` will block the review transition.
+   `get_task` again if you need to re-read it. For each GitHub-style checkbox
+   left as `- [ ]`, write one `dodChecks` entry for step 9: `item` is that
+   line's text exactly (without the `- [ ]`), `evidence` is one line saying
+   how you checked it (a command and its result, a file, a screenshot). An
+   unticked item with no matching `dodChecks` entry blocks the review
+   transition. Never confirm an item you have not actually done.
 3. Write a short summary (3-6 sentences): what changed, which files, how it
    was tested (include the step table `serenedge ci` printed), and anything the reviewer should look at closely.
 4. Environment variables. Scan your diff for new references
@@ -44,6 +48,21 @@ Wrap up the task you have been working on:
    source, and the environments it is required in. If a flagged name is a
    false positive or is owned elsewhere, call `ignore_env_name` with a reason.
 5. Draft the knowledge the work produced and write it.
+
+   What the submit gate requires, by task: a `ui` task needs `ui_system`; a
+   `dev` task `interface` or `decision`; a `deploy` task `environment`; a
+   `test` task `error` or `decision`; a `manual` task `setup`. Any task with
+   manual steps also needs a `setup` entry. The diff adds more: a migration
+   change needs `interface` or `decision`, a dependency manifest change needs
+   `decision`, and the project's `.serenedge/review.json` `kbRules` can add
+   others for paths such as routes.
+
+   Set `codePaths` (globs such as `apps/web/src/app/api/auth/**`) on the
+   interface, decision and setup entries you write, naming the code they
+   describe. If your diff changes code an existing entry describes and you did
+   not edit that entry, either edit it with `propose_kb`, or pass its key in
+   `kbReconfirm` at submit when it is still accurate. The submit names any
+   stale keys it finds.
 
    For each new interface, decision, convention or UI-system change, call
    `propose_kb`. The write is **live at once**: it is attributed to this task
@@ -107,9 +126,10 @@ decision, `depends_on` when one cannot change without the other. If you
 cannot write a note explaining the connection, do not create the link.
 
 6. Dependencies. If the work made this task depend on another task's output
-   (an interface, a migration, an env var it introduced), or another task now
-   depends on yours, say so in the summary under a `Dependencies:` line with
-   the task keys. The reviewer records them in the plan.
+   (an interface, a migration, an env var it introduced), collect those task
+   keys for `dependsOnKeys` in step 9. Every key must be a task in this
+   project: an unknown key is refused. The reviewer sees them and records
+   them in the plan.
 7. Commit your work (message `<KEY>: short imperative summary`, no AI or agent
    attribution) and push the branch.
 8. Open the pull request yourself, do not ask the developer to. The target is
@@ -126,10 +146,13 @@ cannot write a note explaining the connection, do not create the link.
    paste its URL back to you, and wait for it before step 9.
 9. Call `submit_for_review` with the task key, the summary, the PR URL from
    step 8 as `prUrl` (required: it is the link the reviewer clicks on the
-   review card), and `kbWaiverReason` if step 5 found nothing. If the call
-   returns a
-   "not ready for review" or "unregistered environment variables" error, fix
-   each listed item and try again. If it says the task was sent back and needs
+   review card), `dodChecks` from step 2, `dependsOnKeys` from step 6, and
+   `kbWaiverReason` if step 5 found nothing. If the call returns a "not
+   ready for review" or "unregistered environment variables" error, fix each
+   listed item and try again. If it says the pull request changes too many
+   lines, do not trim tests or squash code to fit: tell the user the task
+   needs splitting, or that the Project Head can plan it with `allowLarge`,
+   and stop. If it says the task was sent back and needs
    `/serenedge rework` first, tell the user to run that.
 10. Tell the user the task is in review, give the PR URL, and note that the
     clock stopped when you submitted.

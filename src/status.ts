@@ -1,4 +1,12 @@
-import { currentProject, normalizeRepoKey, readConfig, recordAuthResult } from "./config.js";
+import { compareVersions } from "./cli-version.js";
+import { agentFetch, cliVersion } from "./api.js";
+import {
+  currentProject,
+  normalizeRepoKey,
+  readConfig,
+  recordAuthResult,
+  recordMinCliVersion,
+} from "./config.js";
 import type { SuperpowersState } from "./superpowers.js";
 
 export type StatusState =
@@ -19,7 +27,21 @@ export type StatusPayload = {
   state: StatusState;
   /** "unknown" unless a detector ran: the offline session hook never spawns claude. */
   superpowers: SuperpowersState;
+  /** This CLI's version (A-298). */
+  cliVersion: string;
+  /** The server's minimum, from this call or the last one that reported it; null if never seen. */
+  minCliVersion: string | null;
+  /** False when this CLI is below the minimum; null when the minimum is unknown. */
+  upToDate: boolean | null;
 };
+
+function versionFields(version: string, min: string | null) {
+  return {
+    cliVersion: version,
+    minCliVersion: min,
+    upToDate: min ? compareVersions(version, min) >= 0 : null,
+  };
+}
 
 /**
  * The single state probe the session hook calls. Never prints or returns the
@@ -32,6 +54,7 @@ export async function buildStatus(opts: {
   superpowers?: () => SuperpowersState;
 }): Promise<StatusPayload> {
   const superpowers = opts.superpowers ? opts.superpowers() : "unknown";
+  const version = cliVersion();
   const config = readConfig();
   const repo = normalizeRepoKey(opts.cwd);
   const project = currentProject(opts.cwd);
@@ -46,10 +69,18 @@ export async function buildStatus(opts: {
       project: null,
       state: "not_signed_in",
       superpowers,
+      ...versionFields(version, null),
     };
   }
 
-  const base = { installed: true as const, url: config.url, repo, project, superpowers };
+  const base = {
+    installed: true as const,
+    url: config.url,
+    repo,
+    project,
+    superpowers,
+    ...versionFields(version, config.minCliVersion ?? null),
+  };
 
   if (opts.offline) {
     // A token the server has already rejected outranks the ready/no_project
@@ -68,7 +99,8 @@ export async function buildStatus(opts: {
 
   let res: Response;
   try {
-    res = await fetch(`${config.url.replace(/\/$/, "")}/api/agent/me`, {
+    // `/api/agent/me` answers any CLI version, so an old CLI still gets here.
+    res = await agentFetch(`${config.url.replace(/\/$/, "")}/api/agent/me`, {
       headers: { authorization: `Bearer ${config.token}` },
     });
   } catch {
@@ -82,11 +114,15 @@ export async function buildStatus(opts: {
     return { ...base, signedIn: false, user: config.user ?? null, state: "unreachable" };
   }
   recordAuthResult(true);
-  const { user } = (await res.json().catch(() => ({ user: null }))) as {
+  const { user, minCliVersion } = (await res.json().catch(() => ({ user: null }))) as {
     user: { name: string | null; email: string } | null;
+    minCliVersion?: unknown;
   };
+  const min = typeof minCliVersion === "string" ? minCliVersion : (config.minCliVersion ?? null);
+  if (typeof minCliVersion === "string") recordMinCliVersion(minCliVersion);
   return {
     ...base,
+    ...versionFields(version, min),
     signedIn: true,
     user,
     state: project ? "ready" : "no_project",

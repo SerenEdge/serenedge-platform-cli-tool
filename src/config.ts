@@ -24,6 +24,12 @@ export type CliConfig = {
    * notice a revoked token otherwise, and would keep reporting "signed in".
    */
   tokenRejectedAt?: string | null;
+  /**
+   * The server's minimum CLI version, as last reported by `/api/agent/me` or
+   * a 426 refusal (A-298). Lets `status --offline` and the session hook warn
+   * that this CLI is too old without a request.
+   */
+  minCliVersion?: string;
 };
 
 function configPath(): string {
@@ -47,6 +53,9 @@ export function readConfig(): CliConfig | null {
         ...(parsed.projects ? { projects: parsed.projects } : {}),
         ...(typeof parsed.tokenRejectedAt === "string"
           ? { tokenRejectedAt: parsed.tokenRejectedAt }
+          : {}),
+        ...(typeof parsed.minCliVersion === "string"
+          ? { minCliVersion: parsed.minCliVersion }
           : {}),
       };
     }
@@ -133,6 +142,20 @@ export function recordAuthResult(ok: boolean): void {
     writeConfig({ ...config, tokenRejectedAt: new Date().toISOString() });
   } catch {
     // Best effort. The online `status` path still reports the rejection.
+  }
+}
+
+/**
+ * Records the server's minimum CLI version (A-298). Same contract as
+ * `recordAuthResult`: writes only on a change and never throws.
+ */
+export function recordMinCliVersion(min: string): void {
+  try {
+    const config = readConfig();
+    if (!config || config.minCliVersion === min) return;
+    writeConfig({ ...config, minCliVersion: min });
+  } catch {
+    // Best effort. The online `status` path still reports the versions.
   }
 }
 

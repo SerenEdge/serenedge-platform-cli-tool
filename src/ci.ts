@@ -15,6 +15,9 @@ import {
   matchesPattern,
   parseStepMarker,
 } from "./ci-shared.js";
+import { diffFingerprint } from "./diff-fingerprint.js";
+import { REVIEW_CONFIG_PATH } from "./review-config.js";
+import { agentFetch } from "./api.js";
 import { readConfig, recordAuthResult } from "./config.js";
 
 /** Trailing lines of the failing step's output kept for the report (spec 5.2). */
@@ -131,7 +134,7 @@ function gitRaw(cwd: string, args: string[]): string | null {
 /** SHA-256 over ci.json and every CI-defining file, as committed at `sha` (spec 5.3). */
 function configHash(cwd: string, sha: string, config: CiConfig): string {
   const tracked = splitNul(gitRaw(cwd, ["ls-tree", "-r", "-z", "--name-only", sha]) ?? "");
-  const paths = new Set<string>([CI_CONFIG_PATH]);
+  const paths = new Set<string>([CI_CONFIG_PATH, REVIEW_CONFIG_PATH]);
   for (const pattern of config.files) {
     if (pattern.includes("*")) {
       for (const p of tracked) if (matchesPattern(p, pattern)) paths.add(p);
@@ -146,6 +149,35 @@ function configHash(cwd: string, sha: string, config: CiConfig): string {
     if (content !== null) files.push({ path, content });
   }
   return createHash("sha256").update(fingerprintInput(files), "utf8").digest("hex");
+}
+
+/**
+ * The task's own changes, as `git diff <merge-base>...HEAD`, fingerprinted the
+ * way the server fingerprints the pull request diff (A-290). The flags pin
+ * what local git config could otherwise change: prefixes, rename detection,
+ * the diff algorithm and heuristic, context size, blank context lines, colour
+ * and external diff tools, so the hunks match GitHub's. Null when git fails
+ * or the diff has a binary change.
+ */
+export const FINGERPRINT_DIFF_ARGS = [
+  "-c",
+  "diff.suppressBlankEmpty=false",
+  "diff",
+  "-U3",
+  "--indent-heuristic",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-relative",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+  "--find-renames",
+  "--diff-algorithm=myers",
+];
+
+function taskDiffFingerprint(cwd: string, baseSha: string): string | null {
+  const diff = gitRaw(cwd, [...FINGERPRINT_DIFF_ARGS, `${baseSha}...HEAD`]);
+  return diff === null ? null : diffFingerprint(diff);
 }
 
 /** Kills the command and everything it started. */
@@ -271,7 +303,7 @@ async function fetchTask(key: string): Promise<TaskInfo | { error: string }> {
   const base = config.url.replace(/\/$/, "");
   let res: Response;
   try {
-    res = await fetch(`${base}/api/agent/tasks/${encodeURIComponent(key)}`, {
+    res = await agentFetch(`${base}/api/agent/tasks/${encodeURIComponent(key)}`, {
       headers: { authorization: `Bearer ${config.token}` },
     });
   } catch {
@@ -293,7 +325,7 @@ async function uploadReport(key: string, report: CiReportInput, version: string)
   const config = readConfig();
   if (!config) throw new Error("Not signed in. Run `serenedge login`.");
   const base = config.url.replace(/\/$/, "");
-  const res = await fetch(`${base}/api/agent/tasks/${encodeURIComponent(key)}/ci-report`, {
+  const res = await agentFetch(`${base}/api/agent/tasks/${encodeURIComponent(key)}/ci-report`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${config.token}`,
@@ -440,12 +472,13 @@ async function runIn(
     baseSha === "unknown" || !git(workdir, ["merge-base", "--is-ancestor", baseSha, "HEAD"]).ok;
   if (behindBase && baseSha !== "unknown") {
     console.log(
-      `Note: this branch does not contain origin/${targetBranch}. The report is marked behind and cannot satisfy the merge guard; rebase first.`,
+      `Note: this branch does not contain origin/${targetBranch}. The report is marked behind: it counts at merge only if a rebase leaves your changes exactly as they are and ${targetBranch} did not change the files they touch. Rebase first to be sure.`,
     );
   }
 
-  // 5. Fingerprint.
+  // 5. Fingerprints.
   const hash = configHash(workdir, headSha, config);
+  const changes = baseSha === "unknown" ? null : taskDiffFingerprint(workdir, baseSha);
 
   // 6. Run.
   console.log(`> ${command}`);
@@ -477,6 +510,7 @@ async function runIn(
       durationMs,
       cliVersion: opts.version,
       os: `${process.platform} ${release()}`.slice(0, 64),
+      diffFingerprint: changes,
     };
     try {
       await uploadReport(key, report, opts.version);

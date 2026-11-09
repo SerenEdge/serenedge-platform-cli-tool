@@ -13,6 +13,17 @@ state="$(printf '%s' "$STATUS" | sed -n 's/.*"state":"\([a-z_]*\)".*/\1/p')"
 project="$(printf '%s' "$STATUS" | sed -n 's/.*"project":"\([^"]*\)".*/\1/p')"
 url="$(printf '%s' "$STATUS" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
 
+# A-298: the server's minimum CLI version, recorded by the last call that
+# reported it. Below it, every SerenEdge tool except serenedge_status is refused.
+case "$STATUS" in
+  *'"upToDate":false'*)
+    have="$(printf '%s' "$STATUS" | sed -n 's/.*"cliVersion":"\([^"]*\)".*/\1/p')"
+    min="$(printf '%s' "$STATUS" | sed -n 's/.*"minCliVersion":"\([^"]*\)".*/\1/p')"
+    echo "SerenEdge: Your serenedge CLI ${have} is older than ${min}. Run serenedge self-update and restart the agent session."
+    echo "Tell the user this before any SerenEdge work: the server refuses SerenEdge tools until they update."
+    ;;
+esac
+
 case "$state" in
   not_signed_in)
     echo "SerenEdge: this machine is not signed in. If the user wants to work on a"

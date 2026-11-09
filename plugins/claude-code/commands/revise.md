@@ -24,7 +24,12 @@ repo is mapped to.
    writing-plans and save the plan at
    `docs/superpowers/plans/<YYYY-MM-DD>-<rev-key>.md`, without executing
    it. A small revision may skip the spec. Get the Head's approval at each.
-   Break the plan into tasks with the rules in `/serenedge:plan` stage 4
+   Before making tasks, run the `/serenedge:plan` stage 3.5 task analysis
+   (manual work, security, review lane, hours, tests, KB seeds including
+   `setup` records) and write it into a `## Task analysis` section of the
+   plan document. The Head approves it at a gate. Break the plan into tasks
+   with the rules in `/serenedge:plan` stage 4 and its strict plan schema
+   (every task has `securityNotes`; manual work is `manualSteps`)
    (one PR each, one type, vertical slices, a `Plan:` line in every
    `agentPrompt`). Keep it tight: revision scope does not grow past what
    was asked for. If `get_project_summary` reports `features.points: true`,
@@ -34,7 +39,7 @@ repo is mapped to.
    entries it relates to.
 4. Call `submit_plan` with `apply: false` and `revision` set to the request key
    (for example `REV-3`) to validate and preview. Show the Project Head the
-   report and iterate.
+   report and the `summary` it returns, and iterate.
 5. Once approved, call `submit_plan` again with `apply: true` and the same
    `revision` key (needs `plan.write` and `revision.plan`). The tasks are
    created as revision tasks (revision points, paid from the revision budget on Revenue projects),
@@ -44,5 +49,7 @@ repo is mapped to.
    prefers, they can enter the rows from the project's
    `Head > Client requests > <the request> > Plan tasks` form instead, which
    does the same.
-6. Write the created task keys into the plan document and commit the spec
-   and plan.
+6. Write the created task keys into the plan document. Commit the spec and
+   plan on a branch `plan/<YYYY-MM-DD>-<rev-key>`, push that branch, and open
+   a pull request into `dev` with `gh pr create --base dev`. Never push to
+   `dev` or `main`.

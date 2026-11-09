@@ -42,7 +42,10 @@ This repo is the **{{name}}** project on the SerenEdge delivery platform
 
 ### Rules
 
-- Manual steps in a task are for a person. Do not perform them.
+- Manual steps in a task are for a person. Do not perform them. Auto Mode never claims
+  a task with manual steps: claim it on the board, finish each step with its
+  proof, and a different reviewer verifies it step by step. Tasks with manual
+  work, security flags or CI changes always get a human review.
 - If you cannot go on with a task, call `flag_blocked` with the reason
   instead of guessing.
 - Every environment variable the code reads gets registered

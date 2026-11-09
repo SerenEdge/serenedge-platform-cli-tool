@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildServer, type ContextResolver, NOT_SIGNED_IN } from "./index.js";
+import { buildServer, CLI_VERSION_HEADER, type ContextResolver, NOT_SIGNED_IN } from "./index.js";
 
 function text(res: unknown): string {
   const content = (res as { content?: { text: string }[] }).content ?? [];
@@ -10,10 +10,14 @@ function text(res: unknown): string {
 
 async function connect(resolve: ContextResolver, writeProject = vi.fn(), onAuthResult = vi.fn()) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = buildServer(resolve, writeProject, onAuthResult);
+  const onMinCliVersion = vi.fn();
+  const server = buildServer(resolve, writeProject, onAuthResult, {
+    version: "1.3.0",
+    onMinCliVersion,
+  });
   const client = new Client({ name: "test", version: "0.0.0" });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return { client, writeProject, onAuthResult };
+  return { client, writeProject, onAuthResult, onMinCliVersion };
 }
 
 const SIGNED_OUT: ContextResolver = () => ({ error: "Not signed in to SerenEdge." });
@@ -213,10 +217,84 @@ describe("mcp server context resolution", () => {
   });
 
   it("serenedge_status reports the resolved context without the token", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ user: null, cliVersion: "1.3.0", minCliVersion: "1.3.0", upToDate: true }),
+        { status: 200 },
+      ),
+    );
     const { client } = await connect(withProject("acme"));
     const res = await client.callTool({ name: "serenedge_status", arguments: {} });
     const body = text(res);
     expect(body).not.toContain("tok-123");
     expect(JSON.parse(body)).toMatchObject({ signedIn: true, project: "acme", user: "Tester" });
+  });
+
+  it("sends the CLI version header on every call (A-298)", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ tasks: [] }), { status: 200 }));
+    const { client } = await connect(withProject("acme"));
+    await client.callTool({ name: "list_my_tasks", arguments: {} });
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers[CLI_VERSION_HEADER]).toBe("1.3.0");
+    expect(CLI_VERSION_HEADER).toBe("x-serenedge-cli-version");
+  });
+
+  it("reports the real version in the MCP handshake", async () => {
+    const { client } = await connect(withProject("acme"));
+    expect(client.getServerVersion()).toMatchObject({ name: "serenedge", version: "1.3.0" });
+  });
+
+  it("serenedge_status shows both versions and the update instruction when out of date", async () => {
+    const message =
+      "Your serenedge CLI 1.2.0 is older than 1.4.0. Run serenedge self-update and restart the agent session.";
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: null,
+          cliVersion: "1.3.0",
+          minCliVersion: "1.4.0",
+          upToDate: false,
+          updateMessage: message,
+        }),
+        { status: 200 },
+      ),
+    );
+    const { client, onMinCliVersion } = await connect(withProject("acme"));
+    const res = await client.callTool({ name: "serenedge_status", arguments: {} });
+    expect(fetchMock).toHaveBeenCalledWith("http://api.test/api/agent/me", expect.anything());
+    expect(JSON.parse(text(res))).toMatchObject({
+      signedIn: true,
+      cliVersion: "1.3.0",
+      minCliVersion: "1.4.0",
+      upToDate: false,
+      update: message,
+    });
+    // Recorded so the local-only session hook can warn next time.
+    expect(onMinCliVersion).toHaveBeenCalledWith("1.4.0");
+  });
+
+  it("serenedge_status still answers when the server cannot be reached", async () => {
+    fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
+    const { client } = await connect(withProject("acme"));
+    const res = await client.callTool({ name: "serenedge_status", arguments: {} });
+    const body = JSON.parse(text(res)) as Record<string, unknown>;
+    expect(body).toMatchObject({ signedIn: true, cliVersion: "1.3.0", upToDate: null });
+    expect(String(body.versionCheck)).toContain("Could not reach");
+  });
+
+  it("passes a 426 refusal through and records the server minimum", async () => {
+    const message =
+      "Your serenedge CLI 1.3.0 is older than 1.4.0. Run serenedge self-update and restart the agent session.";
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: message, minVersion: "1.4.0", yourVersion: "1.3.0" }), {
+        status: 426,
+      }),
+    );
+    const { client, onAuthResult, onMinCliVersion } = await connect(withProject("acme"));
+    const res = await client.callTool({ name: "list_my_tasks", arguments: {} });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toBe(message);
+    expect(onMinCliVersion).toHaveBeenCalledWith("1.4.0");
+    expect(onAuthResult).not.toHaveBeenCalled();
   });
 });

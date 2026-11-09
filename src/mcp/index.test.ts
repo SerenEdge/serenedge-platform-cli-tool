@@ -12,7 +12,7 @@ const RESOLVE = () => ({
 
 async function connectedClient() {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = buildServer(RESOLVE, vi.fn());
+  const server = buildServer(RESOLVE, vi.fn(), undefined, { version: "1.3.0" });
   const client = new Client({ name: "test", version: "0.0.0" });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return client;
@@ -39,6 +39,7 @@ describe("mcp server", () => {
       "ask_task_question",
       "claim_task",
       "comment_review",
+      "delete_task",
       "draft_kb_context",
       "draft_kb_proposals",
       "draft_tasks_context",
@@ -51,6 +52,7 @@ describe("mcp server", () => {
       "get_revision",
       "get_risk_context",
       "get_task",
+      "get_task_activity",
       "get_task_thread",
       "ignore_env_name",
       "link_kb",
@@ -64,6 +66,7 @@ describe("mcp server", () => {
       "query_kb",
       "read_kb",
       "read_linked_kb",
+      "record_decision",
       "register_env_var",
       "report_ci_escape",
       "request_changes",
@@ -115,6 +118,58 @@ describe("mcp server", () => {
     ]);
   });
 
+  it("passes blocking questions, decisions and the Auto Mode ready filter (A-300)", async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true, tasks: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = await connectedClient();
+    await client.callTool({
+      name: "ask_task_question",
+      arguments: { key: "ACME-1", text: "A, B or C?", blocking: true },
+    });
+    await client.callTool({
+      name: "record_decision",
+      arguments: { key: "ACME-1", decision: "We go with B", kbKey: "admin-check" },
+    });
+    await client.callTool({ name: "list_ready_tasks", arguments: { project: "acme" } });
+    await client.callTool({
+      name: "list_ready_tasks",
+      arguments: { project: "acme", forAutoMode: true },
+    });
+    const calls = fetchMock.mock.calls.map((c) => [c[0], (c[1] as RequestInit)?.body ?? null]);
+    expect(calls).toEqual([
+      [
+        "http://api.test/api/agent/tasks/ACME-1/thread",
+        JSON.stringify({ text: "A, B or C?", blocking: true }),
+      ],
+      [
+        "http://api.test/api/agent/tasks/ACME-1/decision",
+        JSON.stringify({ decision: "We go with B", kbKey: "admin-check" }),
+      ],
+      ["http://api.test/api/agent/ready-tasks?project=acme", null],
+      ["http://api.test/api/agent/ready-tasks?project=acme&excludeManual=1", null],
+    ]);
+  });
+
+  it("routes get_task_activity to the agent task-activity API (A-286)", async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ key: "SLURM-7", view: "full", events: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = await connectedClient();
+    await client.callTool({ name: "get_task_activity", arguments: { key: "SLURM 7" } });
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      "http://api.test/api/agent/task-activity?key=SLURM%207",
+    ]);
+  });
+
   it("routes the release tools to the project's release API (A-241)", async () => {
     fetchMock.mockImplementation(
       async () =>
@@ -130,6 +185,54 @@ describe("mcp server", () => {
       ["http://api.test/api/agent/projects/acme/release", "GET"],
       ["http://api.test/api/agent/projects/acme/release", "POST"],
     ]);
+  });
+
+  it("routes delete_task to the project's task delete API (A-284)", async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true, key: "SLURM-79" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = await connectedClient();
+    await client.callTool({
+      name: "delete_task",
+      arguments: { project: "slurm-deck", key: "SLURM-79" },
+    });
+    await client.callTool({
+      name: "delete_task",
+      arguments: { project: "slurm-deck", key: "SLURM-80", detach_dependents: true },
+    });
+    const calls = fetchMock.mock.calls as [string, { method: string; body: string }][];
+    expect(calls.map((c) => [c[0], c[1].method, JSON.parse(c[1].body)])).toEqual([
+      [
+        "http://api.test/api/agent/projects/slurm-deck/tasks/SLURM-79/delete",
+        "POST",
+        { detach_dependents: false },
+      ],
+      [
+        "http://api.test/api/agent/projects/slurm-deck/tasks/SLURM-80/delete",
+        "POST",
+        { detach_dependents: true },
+      ],
+    ]);
+  });
+
+  it("returns a delete_task refusal as a tool error (A-284)", async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ error: "SLURM-5 is in progress" }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = await connectedClient();
+    const res = await client.callTool({
+      name: "delete_task",
+      arguments: { project: "slurm-deck", key: "SLURM-5" },
+    });
+    expect(res.isError).toBe(true);
   });
 
   it("routes report_ci_escape to the task's ci-escape API with the project (A-242)", async () => {

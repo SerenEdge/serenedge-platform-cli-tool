@@ -110,12 +110,28 @@ describe("repoBlockState", () => {
 });
 
 describe("shipped templates", () => {
-  it("is version 6 and both templates tell the agent to run serenedge ci", () => {
-    expect(REPO_BLOCK_VERSION).toBe(6);
+  it("is version 7 and both templates tell the agent to run serenedge ci", () => {
+    expect(REPO_BLOCK_VERSION).toBe(7);
     for (const name of ["repo-block.claude.md", "repo-block.codex.md"]) {
       const text = readFileSync(new URL(`../templates/${name}`, import.meta.url), "utf8");
       expect(text).toContain("`serenedge ci`");
       expect(text).toMatch(/never edit CI\s+files/i);
+      expect(text).toMatch(/Auto Mode never claims/);
     }
+  });
+
+  it("reports a v2 block as outdated and a v7 block as current", () => {
+    expect(
+      repoBlockState(`${repoBlockStart(2)}
+x
+${REPO_BLOCK_END}
+`),
+    ).toBe("outdated");
+    expect(
+      repoBlockState(`${repoBlockStart(7)}
+x
+${REPO_BLOCK_END}
+`),
+    ).toBe("current");
   });
 });

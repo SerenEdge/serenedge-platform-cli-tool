@@ -130,6 +130,21 @@ Other commands:
 | `serenedge env check --project <slug> --env <n>` | Report which required environment variables are missing.        |
 | `serenedge update <id> [--set <file>]`           | Fetch a draft client update to rewrite, or post the rewrite back. |
 | `serenedge ci [--quick] [--dry-run]`             | Run the repo's local CI (`.serenedge/ci.json`) and upload the report. |
+| `serenedge status [--offline] [--json]`          | Sign-in state, mapped project, and this CLI's version against the server minimum. |
+| `serenedge self-update`                          | In a git clone of this repo: `git pull --ff-only`, `pnpm install`, `pnpm build`. Then rerun `serenedge install <agent>` and restart the agent session. |
+
+MCP tools added in 1.3.0:
+
+| Tool                | What it does                                                        |
+| -------------------- | --------------------------------------------------------------------- |
+| `get_task_activity` | Read a task's activity timeline (every gate, actor and message), oldest first. |
+| `record_decision`   | Record a decision on a task's thread, never as an open question.    |
+| `ask_task_question` | Now takes `blocking: true`: the task cannot merge while the question is open. |
+| `delete_task`       | Delete a task that has not started (Project Head).                  |
+
+### Version gate
+
+Every CLI and MCP call sends its version in the `X-Serenedge-Cli-Version` header. A server whose minimum is newer answers `426` with a message to run `serenedge self-update` and restart the agent session; the CLI records that minimum so `serenedge status` and the session-start hook warn before the next refusal. 1.3.0 is the first version a current server accepts.
 
 Every call is authenticated with your device token and checked by the same permission engine as the web app: you only ever see tasks your roles can work. Signed-in devices show up under Settings, Connected devices, on the web app, where you can revoke one at any time.
 
