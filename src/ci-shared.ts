@@ -1,10 +1,11 @@
+// Local copy of packages/shared/src/ci.ts in the platform repo (this repo
+// has no @serenedge/shared). Keep the two in step.
+
 import { z } from "zod";
 import { REVIEW_CONFIG_PATH } from "./review-config.js";
 
 // Pure rules for the local CI gate. No node imports: this barrel is browser
 // and Edge safe. Callers hash `fingerprintInput` with SHA-256 themselves.
-// Local copy of packages/shared/src/ci.ts in the platform repo (this repo
-// has no @serenedge/shared). Keep the two in step.
 
 export const CI_CONFIG_PATH = ".serenedge/ci.json";
 

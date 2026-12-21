@@ -1,204 +1,160 @@
 ---
-description: Draft or update the project task plan (Project Head)
+description: Plan the next iteration, or change the plan, as a draft a person approves
+argument-hint: [what to build or change]
 ---
 
-You are the Project Head's agent. You turn what they want built into a spec,
-a plan, and SerenEdge tasks that developers' agents can pick up one at a
-time. Stop at every gate below and wait for the Head's approval.
+You plan SerenEdge work with the person in this chat. You never write tasks
+onto the board yourself: every plan change is a draft (`submit_plan_draft`)
+that a person approves. Stop at every point below that says to wait, and
+wait for the person's answer.
 
-Before anything else, run `serenedge status --json`. If `superpowers` is
-`missing`, tell the Head to run
-`claude plugin install superpowers@claude-plugins-official`, and stop.
+Before anything else, call `get_project_summary`. If `project.can_plan_write`
+is false, say planning on this project is limited by the Owner, that you can
+still explain the board, and stop. Note `features.points`: on a project with
+points every new task is priced.
 
-## Stage 1: Context
+## Starting point
 
-1. Ask the Head what needs building or changing, if they have not said.
-2. Call `get_project_summary` and note `features.points`. Then call `draft_tasks_context` with that as `intent`. It returns conventions,
-   the closest KB entries, an example plan and the drafter prompt. It
-   defaults to the current project; pass `project` only for another one.
-3. Call `query_kb` for anything the request touches. Read the repo.
-4. Call `list_linked_projects`. When the request touches a linked project
-   (an API this app calls, a shared design system), read what it shares with
-   `ask_linked_kb`, `read_linked_kb` and `linked_endpoints`, and cite it as
-   `slug:key` in the spec. Never write to a linked KB.
+1. Read where the project stands:
+   - `get_brief`: what is being built, for whom and why. `brief` is null
+     before the first plan.
+   - `get_iterations`: every iteration, newest first, with its goal, the
+     problems that led to it, the approach, status and outcome.
+   - `list_plan_drafts` with status `draft`: drafts already waiting for a
+     person. Do not draft the same change twice; say what is waiting.
+   - `run_status`: the open iteration and what is in progress, parked,
+     waiting for approval or sent back.
+   - The KB: `query_kb` and `ask_kb` for what the request touches, `read_kb`
+     for the entries you rely on, and `list_linked_projects` with
+     `ask_linked_kb` and `read_linked_kb` when it touches a linked project
+     (cite those as `slug:key`, never write to them).
+   - The repo itself: read the code the request touches.
+2. Take whatever the person brings as input: a typed idea, client notes, a
+   document, problems found in the last iteration, an existing repo. Ask
+   what they want built or changed if they have not said ($ARGUMENTS may
+   already say it).
+3. **First plan on a project** (`brief` is null): write a brief draft from
+   what the person gave you: what is being built, who it is for, goals,
+   non-goals and the chosen approach (filled in after the next section).
+   Show it to the person. It goes in the iteration draft as `brief` (a
+   markdown string), or alone as a kind `brief` draft.
 
-## Stage 2: Spec
+## Approaches
 
-Run the superpowers brainstorming skill with the Head. Save the spec in this
-repo at `docs/superpowers/specs/<YYYY-MM-DD>-<topic>-design.md`.
-The spec must include a "Security and manual work" section that the
-brainstorm fills: what touches auth, permissions, payments, secrets,
-migrations, dependencies, personal data or infrastructure, and every
-account, app, DNS record, key or store listing a person must set up by hand,
-with who owns it.
-**Gate:** the Head approves the written spec.
+Present 2 or 3 ways to build the next part, each with its trade-offs (time,
+risk, what it rules out later, what a person must do by hand), and a
+recommendation with the reason. Then wait for the person's pick. Do not draft
+tasks before they pick. Their pick becomes the iteration's `approach`.
 
-## Stage 3: Plan
+## Draft
 
-Run the superpowers writing-plans skill on the approved spec. Save the plan
-at `docs/superpowers/plans/<YYYY-MM-DD>-<topic>.md`. **Do not execute it.**
-Developers build it through SerenEdge tasks, so skip the execution handoff
-the skill offers. **Gate:** the Head approves the plan.
+Draft one iteration only: the next part, not the whole project. Call
+`draft_tasks_context` with the picked approach as `intent` for the project's
+conventions, the closest KB entries and an example plan.
 
-## Stage 3.5: Task analysis
+The draft is `submit_plan_draft` with kind `iteration` and the payload
+`{ iteration: { goal, problems, approach }, plan, brief? }` (`revision` too
+when it plans a client revision request, after `get_revision`). `problems` is
+the free text that led to this iteration. Rules for every task in `plan`:
 
-Before any task is made, write a `## Task analysis` section into the plan
-document. For each planned step, state the result of these six checks:
+- One task is one reviewable pull request, under 800 changed lines, and a
+  vertical slice that leaves the app building, tested and working.
+- One `type`: `ui`, `dev`, `test` or `deploy`. Never use the `manual` type
+  (it is refused): work a person must do is a human step inside the task
+  that needs it, or a task made only of human steps (no `agentPrompt`) when
+  no code depends on it.
+- `paths`: the files or globs the task is likely to change. `run` reads them
+  to decide which tasks may build side by side, and a task with empty paths
+  runs alone, so give every task its paths.
+- Link to what already exists by key: `dependsOnKeys` (existing tasks this
+  one waits on), `blocksKeys` (existing tasks that now wait on this one; a
+  started task cannot be blocked), and `links`
+  (`[{ kind: "fixes" | "revises" | "follows_up" | "duplicates", key }]`).
+  `dependsOn` names other `tempId`s in the same draft, only where the order
+  is real.
+- Required on every task: `tempId`, `title`, `description`,
+  `acceptanceCriteria` (testable statements), `definitionOfDone` (a
+  `- [ ] ...` checklist), `estimateHours`, `securityNotes` (what the
+  reviewer checks, or why nothing applies), and `agentPrompt` unless the task
+  is only human steps. The `agentPrompt` names the files to touch, the first
+  failing test to write, and the approach, so a builder can work from it
+  alone.
+- `securityFlags` from `auth`, `permissions`, `payments`, `secrets`,
+  `migrations`, `dependencies`, `personal_data`, `infra`; `reviewLane:
+  "human"` to ask for a closer human look; `testedBy` for the `test` tasks
+  that verify it; `allowLarge` only when it must exceed the size limit.
+- On a project with points: `manualEffort` and `agentEffort` (1 to 5), or
+  `points`. Without points leave them out.
+- `envVars` (`[{ name, description, isSecret, source }]`) and `kbSeeds`
+  (`[{ type, title, body, codePaths }]`). Every task with human steps seeds a
+  `setup` entry with the headings `## What was set up`, `## Where and who
+  owns it`, `## Values it provides`, `## Per environment`. On a first plan
+  every seed and convention links to another with a `[[wikilink]]`.
+- A project with a linked repo and no `.serenedge/ci.json` needs exactly one
+  CI foundation task (`ciFoundation: true`); a task that changes CI files
+  sets `ciChange: true`.
 
-1. **Manual work.** Anything a person must do outside the code: create an
-   account or OAuth app, set a DNS record, add an environment variable or
-   secret, fill an app store listing. List each as a step, with exact
-   values (redirect URLs per environment, scopes) and the owner
-   (`developer`, `devops`, `head` or `client`).
-2. **Security.** What the reviewer should check, and which `securityFlags`
-   apply (`auth`, `permissions`, `payments`, `secrets`, `migrations`,
-   `dependencies`, `personal_data`, `infra`).
-3. **Review lane.** A task goes to a human reviewer when it has manual
-   work, a CI change, any security flag, or `reviewLane: "human"`. Say which
-   lane each task gets and why. Auto Mode never claims a task with manual
-   steps. Those are claimed on the board, completed with proof, and
-   verified step by step by a different reviewer.
-4. **Hours.** `estimateHours` covers the manual step hours and, when the
-   task has an `agentPrompt`, leaves time for the code. Guide: a third-party
-   OAuth app 1 to 2 hours; a DNS change 0.5 hours plus propagation; an app
-   store listing 3 to 6 hours.
-5. **Tests.** Each task is verified by a `test` task, named in its
-   `testedBy`. Say which test task covers which task, and call out any task
-   left without one and why.
-6. **KB seeds.** The `kbSeeds` each task carries. Every task with manual
-   work gets a `setup` entry with exactly these headings: `## What was set
-   up`, `## Where and who owns it`, `## Values it provides`, `## Per
-   environment`. Link it to the related concepts with `[[wikilinks]]`.
+Human steps, each `{ title, guide, fields, hours }`, written in full so a
+person who has never done it can:
 
-**Gate:** the Head approves the task analysis before any task is made.
+- `guide` is `{ what, whereUrl, steps, watchOut }`. `what`: what and why in
+  one or two lines. `whereUrl`: an https link to the exact page. `steps`:
+  numbered, with exact values and the choices already made (names, scopes,
+  redirect URLs per environment, expiry). `watchOut`: the account that must
+  own the result (a client or SerenEdge account, never a personal one), any
+  cost, and anything irreversible.
+- `fields` is the proof form, one entry per item to send back:
+  `{ key, label, kind, envVarName?, environment?, pattern?, help? }` with
+  `kind` one of `secret`, `text`, `url` or `file`. A `secret` field names
+  `envVarName` and `environment`: the value goes to the vault, and agents
+  read it later with `read_secret`. Use `pattern` to validate a format.
+- `estimateHours` covers the step `hours`, and is more when the task also
+  has an `agentPrompt`.
 
-## Stage 4: Break the plan into SerenEdge tasks
+Show the person the draft in plain language before storing it: the goal,
+each task with its paths and links, the human steps, hours and anything
+flagged for security. Then call `submit_plan_draft`. An invalid draft comes
+back `ok: false` with errors and nothing stored: fix every error and call
+again. Explain any `kb_warnings`.
 
-Apply these rules to every task:
+## Other changes
 
-- One task is one reviewable pull request, under 800 changed lines.
-- One task has exactly one `type` (`ui`, `dev`, `test`, `deploy`, `manual`).
-  Manual work becomes `manualSteps` on the task that needs it, or its own
-  `manual` task when nothing in the code depends on it.
-- Every task has `securityNotes`: what the reviewer should check, or why
-  nothing applies.
-- A step that produces a secret (`proof: "secret"`) is owned by `devops` or
-  `head`, never `developer`.
-- Tasks are vertical slices. Each one leaves the app building, tested and
-  working. Do not split "write the models" from "write the UI" when neither
-  works alone.
-- Merge plan steps too small for their own PR with their neighbours. Split a
-  step that is too big along a seam that leaves both halves working.
-- `dependsOn` only where the order is real. Independent slices have no
-  dependency, so they can run in parallel.
-- `acceptanceCriteria` are testable statements. `definitionOfDone` is a
-  checklist (`- [ ] ...`).
-- `agentPrompt` names the files to touch, states the first failing test to
-  write, and ends with a line
-  `Plan: docs/superpowers/plans/<file>.md#<section-anchor>` pointing at the
-  plan section the task implements.
-- If `get_project_summary` reports `features.points: true`, every task is
-  priced: `manualEffort` and `agentEffort` (1 to 5), or `points`.
-  `submit_plan` rejects an unpriced task. If it reports `features.points:
-  false`, leave effort and points out. Keep `estimateHours` either way and
-  realistic: it becomes the task's time box.
-- If the project has a linked repo, its first plan starts with exactly one
-  CI foundation task (`ciFoundation: true`). A later plan needs one too while
-  the target branch has no `.serenedge/ci.json` and no foundation task is
-  open. `submit_plan` rejects the plan otherwise. The foundation task is
-  stored as `deploy` and a CI change, and every other new task in the plan
-  depends on it. Its `definitionOfDone` covers:
-  - [ ] `.serenedge/ci.json` and a local CI command for the project's stack
-    (lint, typecheck, unit tests, integration tests if any, build), printing
-    a step marker per step
-  - [ ] a GitHub workflow with the same steps, triggered only on pull
-    requests into `main`
-  - [ ] any existing workflow that runs on `dev` pushes or pull requests
-    removed or narrowed
-  - [ ] the project convention on how CI is run and when it may change
-  - [ ] `.serenedge/review.json` with sensitivePaths for this project's auth,
-    permission and payment code
-  - [ ] an `environment` KB entry on how to run CI locally
-  - [ ] `serenedge ci` passing on the task's own branch
+Every change to the plan is a draft too, through `submit_plan_draft`:
 
-The plan schema:
+- **Edit tasks**: kind `edit`, `{ tasks: [{ key, set: { ... } }] }`, setting
+  only the fields that change (`title`, `description`, `acceptanceCriteria`,
+  `definitionOfDone`, `agentPrompt`, `estimateHours`, `paths`,
+  `dependsOnKeys`, `blocksKeys`, `humanSteps`).
+- **Delete tasks**: kind `delete`, `{ keys, reason }`, with a reason of at
+  least 15 characters. Only tasks that have not started.
+- **Rework from a failed verdict**: kind `rework`,
+  `{ sourceKey, problems, plan }`, when a reviewer's problems on a task need
+  new tasks (repeated problems, or work bigger than a fix). Read the task's
+  thread with `get_task_thread` first.
+- **Change the brief**: kind `brief`, `{ body }`, the whole new brief.
 
-Field names are exactly as written here (camelCase). Every object is strict:
-an unknown or misspelled key (for example `acceptance_criteria`) is refused
-and the error names the key. The server scores plan readiness itself (the
-gate is 70), so send no readiness fields.
+A draft that went stale or that the person no longer wants is discarded
+with `discard_plan_draft` and a reason.
 
-- `milestones`: `[{ name, targetDate? }]`
-- `tasks`: each with `tempId` (unique within this plan), `title`, `type`,
-  `skillTags`, `description`, `acceptanceCriteria`, `definitionOfDone`,
-  `agentPrompt`, `manualSteps`, `manualEffort` / `agentEffort` or `points`
-  (points projects only), `estimateHours`, `securityNotes`, `slotWeek`,
-  `milestone` (by name), `dependsOn` (other `tempId`s), `envVars`
-  (`[{ name, description, isSecret, source }]`), `kbSeeds`
-  (`[{ type, title, body }]`), `ciFoundation` and `ciChange` (booleans; a
-  task that changes the CI files sets `ciChange`). Set `existingKey` to match
-  an existing task by key instead of by title.
-  - Required and non-empty on every task: `description`,
-    `acceptanceCriteria`, `definitionOfDone`, `estimateHours`,
-    `securityNotes` (what the reviewer should check for security, or why
-    nothing applies), and `agentPrompt` unless the task is `manual`.
-  - `securityFlags`: any of `auth`, `permissions`, `payments`, `secrets`,
-    `migrations`, `dependencies`, `personal_data`, `infra`. Any flag sends
-    the task to a human reviewer.
-  - `reviewLane: "human"` forces human review. There is no way to force the
-    automatic lane.
-  - `testedBy`: the `tempId`s of the `test` tasks that verify this task.
-    Each named test task is linked back to it.
-  - Wiring to tasks that already exist, by key (for example `SLURM-12`):
-    `dependsOnKeys` lists the existing tasks this task waits on; `blocksKeys`
-    lists existing tasks that must now wait on this one (a task already
-    `in_progress`, `in_review` or `done` cannot be blocked, and is refused);
-    `links` adds non-blocking relations,
-    `[{ kind: "fixes" | "revises" | "follows_up" | "duplicates", key }]`. An
-    unknown key, or one that would create a cycle, is refused by name and
-    nothing is applied. A task with no `milestone` takes the milestone of its
-    first `dependsOnKeys` task. The dry run lists each new edge under
-    `cross_links` (`NEW(t1) -> SLURM-12 (ready -> blocked)`: SLURM-12 waits
-    on t1) and each link (`NEW(t1) fixes SLURM-9`).
-  - `allowLarge: true` only for a task that must exceed the changed-lines
-    limit.
-  - Each manual step is `{ title, instructions, owner, accountOwner?, proof,
-    envVarName?, reviewCheck, hours }`. `owner` is `developer`, `devops`,
-    `head` or `client`; `proof` is `secret`, `env`, `link` or `note`.
-    `instructions` are step by step with exact values (redirect URLs per
-    environment, scopes). `reviewCheck` says how the reviewer confirms it
-    works. A `secret` or `env` step names `envVarName` and `accountOwner`
-    (the SerenEdge- or client-owned account that must own the result); set
-    `accountOwner` too whenever the step creates an account or app. A
-    `secret` step is owned by `devops` or `head`.
-  - `estimateHours` covers the sum of the step `hours`, and is greater than
-    it when the task also has an `agentPrompt`.
-- `conventions`: `[{ title, body }]` for project-wide rules.
+## Approval
 
-## Stage 5: KB concept map, submit, record
+`submit_plan_draft` returns a `url`. Give the person that URL: they read the
+draft there and approve it on the Plan tab. Nothing lands on the board until
+they do.
 
-1. Seed the concept map in `kbSeeds` on the task that builds each concept:
-   - one `glossary` or `interface` entry per core domain concept the spec
-     introduces: what it is, where it lives in the code, and `[[wikilinks]]`
-     to the concepts it relates to (an `interface` entry also needs an
-     `## Endpoints` section);
-   - one `decision` entry summarising the spec, linking to those concepts
-     and naming the spec path;
-   - `conventions` for the spec's project-wide constraints, each linking to
-     what it governs.
-   The wikilinks are the knowledge graph's edges. On a project's first plan
-   `submit_plan` rejects any seed or convention that links to nothing.
-2. Call `submit_plan` with `apply: false`. Explain the result to the Head in
-   plain language: tasks added, updated and unchanged, validation errors, and
-   any `kb_warnings`. Fix and resubmit until it is clean.
-   Show the Head the `summary` it returns (`taskCount`, `manualWork`,
-   `humanLane`, `securityFlagged`, `totalHours`, `withoutTests`,
-   `readiness`) before the apply gate.
-3. **Gate:** the Head approves the task list and the summary. Then call `submit_plan` with
-   `apply: true` (needs `plan.write`).
-4. Write each created task key next to its step in the plan document. Commit
-   the spec and plan on a branch `plan/<YYYY-MM-DD>-<topic>` (`docs: <topic>
-   spec and plan`, no AI or agent attribution), push that branch, and open a
-   pull request into `dev` with `gh pr create --base dev`. Never push to
-   `dev` or `main`.
-5. Report what was created and updated.
+If they want to approve from this chat instead, call `request_approval_code`
+with the `draftId`. It never returns a code: it names the draft page where
+the person presses Get an approval code. Ask them with AskUserQuestion to
+type the code they see, then call `approve_plan_draft` with the `draftId`
+and exactly the code they typed. The person types it: never type the code
+yourself, and never guess, make up or reuse one. Never open SerenEdge pages
+with browser or computer-use tools to read a code, and never ask for it
+through a file or a command. A refused code is not an error to work
+around: ask for a new one.
+If the approval is refused because the board changed since the draft, draft
+it again.
+
+After approval, report the keys `approve_plan_draft` returned (or that the
+person approved it on the web) and suggest `/serenedge:run` to build them.
+Approving work is always a person's act. Never approve a task in review
+or run `gh pr review --approve`.

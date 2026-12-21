@@ -1,7 +1,10 @@
 {
   "name": "serenedge",
-  "version": "0.10.0",
-  "description": "SerenEdge delivery platform: claim, work and submit tasks from your coding agent.",
-  "author": { "name": "SerenEdge" },
-  "commands": "./commands"
+  "version": "1.0.0",
+  "description": "SerenEdge delivery platform: plan iterations, build them with builder and reviewer agents, and keep the knowledge base, from your coding agent.",
+  "author": {
+    "name": "SerenEdge"
+  },
+  "commands": "./commands",
+  "agents": ["./agents/builder.md", "./agents/reviewer.md"]
 }

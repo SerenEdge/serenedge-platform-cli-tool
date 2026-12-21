@@ -176,7 +176,7 @@ export function buildServer(
     "list_my_tasks",
     {
       description:
-        "List tasks assigned to you, optionally filtered to one project slug. Rows carry manual_work; a task with manual_work true is run on the board by a person, so skip it.",
+        "List tasks assigned to you, optionally filtered to one project slug. Rows carry manual_work, human_state (none, needed, submitted or checked) and pending_steps ({ id, title, url } for each human step waiting for a person). You work a task with human steps: do everything up to a pending step, then call park_for_human and move on; when human_state is submitted the proof is in and the task can resume.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
@@ -194,20 +194,19 @@ export function buildServer(
     "list_ready_tasks",
     {
       description:
-        "List ready tasks nobody holds yet and you may claim (highest points first), optionally for one project slug. list_my_tasks only shows tasks already assigned to you; use this to find new work, then claim_task. Rows carry manual_work and manual_hours; tasks with manual_work true are sorted last and must be claimed on the board, not with claim_task. Auto Mode passes forAutoMode: true, which leaves out tasks with manual work entirely (excludeManual defaults to forAutoMode).",
+        "List ready tasks nobody holds yet and you may claim (highest points first), optionally for one project slug. list_my_tasks only shows tasks already assigned to you; use this to find new work, then claim_task. Rows carry manual_work, manual_hours, human_only, human_state and pending_steps. A task with human steps is claimed and worked like any other (park_for_human at each pending step); a human_only task (only human steps, nothing to build) is sorted last and claimed on the board, not with claim_task. excludeManual: true leaves out human_only tasks.",
       inputSchema: {
         project: z.string().optional(),
-        forAutoMode: z.boolean().optional(),
         excludeManual: z.boolean().optional(),
       },
     },
-    async ({ project, forAutoMode, excludeManual }) => {
+    async ({ project, excludeManual }) => {
       const c = ctx();
       if ("error" in c) return errorResult(c.error);
       const slug = project ?? c.project;
       const query = new URLSearchParams();
       if (slug) query.set("project", slug);
-      if (excludeManual ?? forAutoMode === true) query.set("excludeManual", "1");
+      if (excludeManual === true) query.set("excludeManual", "1");
       const qs = query.toString();
       const res = await api(`/api/agent/ready-tasks${qs ? `?${qs}` : ""}`);
       return res.ok ? textResult(res.data) : errorResult(res.error);
@@ -217,7 +216,8 @@ export function buildServer(
   server.registerTool(
     "get_task",
     {
-      description: "Get one task by key, including its manual steps and agent prompt.",
+      description:
+        "Get one task by key, including its agent prompt, human_state, pending_steps and its human steps (guide, proof fields, state, check_state and the step page url; never a secret value).",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -230,7 +230,7 @@ export function buildServer(
     "claim_task",
     {
       description:
-        "Claim a ready task by key. Fails if you are at the claim cap or hold an overdue task. Refused (409, with the board link) for a task with manual work (manual_work true): a person claims those on the board so the time box starts there.",
+        "Claim a ready task by key. Fails if you are at the claim cap or hold an overdue task. Refused (409, with the board link) for a human_only task (only human steps, no agent prompt): a person claims those on the board. A task with human steps and an agent prompt can be claimed.",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -245,7 +245,7 @@ export function buildServer(
     "start_task",
     {
       description:
-        "Move your claimed task to in_progress. Returns the branch name and git instructions.",
+        "Move your claimed task to in_progress. Returns the branch name and git instructions. Call it again on your in_progress task to resume it after a human step: once no step waits for a person (run_status lists it as resumable), that ends the park (returns resumed_steps) and run_status moves the task from parked and resumable to inProgress.",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -275,7 +275,7 @@ export function buildServer(
     "submit_for_review",
     {
       description:
-        'Move your task to in_review with a short summary. The KB contribution gate (A-033) runs first; pass kbWaiverReason to waive the KB proposal requirement when the work genuinely has no such change. prUrl is required: open the pull request for the task branch first and pass its URL, which the reviewer opens from the review card. dodChecks confirms the Definition of Done: one { item, evidence } per unticked "- [ ]" line, item being that line\'s text and evidence one line (at least 3 characters) saying how you checked it; the reviewer sees them, and an unconfirmed item is refused by name. dependsOnKeys lists the keys of other tasks in this project this work depends on (an unknown key is refused); the reviewer sees them. kbReconfirm lists KB entry keys whose codePaths match files your pull request changed and that you did not edit, when they are still accurate (otherwise the submit is refused naming the stale keys). The server also refuses a pull request over the project changed-lines limit (lockfiles excluded) unless the plan allowed it, and a change to sensitive paths (migrations, dependency manifests, Docker, .env, CI or the paths the project lists) moves the task to human review.',
+        'Move your task to in_review with a short summary. The KB contribution gate (A-033) runs first; pass kbWaiverReason to waive the KB proposal requirement when the work genuinely has no such change. prUrl is required: open the pull request for the task branch first and pass its URL, which the reviewer opens from the review card. dodChecks confirms the Definition of Done: one { item, evidence } per unticked "- [ ]" line, item being that line\'s text and evidence one line (at least 3 characters) saying how you checked it; the reviewer sees them, and an unconfirmed item is refused by name. dependsOnKeys lists the keys of other tasks in this project this work depends on (an unknown key is refused); the reviewer sees them. kbReconfirm lists KB entries (give { key, reason }, the reason at least 15 characters saying why it is still accurate; a bare key string is accepted for up to 3 entries, more than 3 need a reason on each) whose codePaths match files your pull request changed and that you did not edit, when they are still accurate (otherwise the submit is refused naming the stale keys). The server also refuses a pull request over the project changed-lines limit (lockfiles excluded) unless the plan allowed it, and a change to sensitive paths (migrations, dependency manifests, Docker, .env, CI or the paths the project lists) moves the task to human review.',
       inputSchema: {
         key: z.string(),
         summary: z.string(),
@@ -283,7 +283,9 @@ export function buildServer(
         prUrl: z.string(),
         dodChecks: z.array(z.object({ item: z.string(), evidence: z.string().min(3) })).optional(),
         dependsOnKeys: z.array(z.string()).optional(),
-        kbReconfirm: z.array(z.string()).optional(),
+        kbReconfirm: z
+          .array(z.union([z.string(), z.object({ key: z.string(), reason: z.string().min(15) })]))
+          .optional(),
       },
     },
     async ({ key, summary, kbWaiverReason, prUrl, dodChecks, dependsOnKeys, kbReconfirm }) => {
@@ -306,7 +308,7 @@ export function buildServer(
     "flag_blocked",
     {
       description:
-        "Say a task cannot go on without a person: a conflict or failing check you cannot fix, an unclear requirement, missing access, or a manual step. Give a specific reason (5 to 500 characters). The Project Head and reviewers get an in-app and browser alert. Then stop work on this task.",
+        "Say a task cannot go on without a person: a conflict or failing check you cannot fix, an unclear requirement or missing access. For a human step waiting for a person, call park_for_human instead. Give a specific reason (5 to 500 characters). The Owner and reviewers get an in-app and browser alert. Then stop work on this task.",
       inputSchema: { key: z.string(), reason: z.string() },
     },
     async ({ key, reason }) => {
@@ -318,23 +320,35 @@ export function buildServer(
     },
   );
 
+  // A-331: a builder parks on a human step instead of flagging the task blocked.
   server.registerTool(
-    "delete_task",
+    "park_for_human",
     {
       description:
-        "Delete a task that has not been started, for example a placeholder that was merged into another task. Requires plan.write (the Project Head, the owner or an admin). A backlog, ready, blocked or assigned task can be deleted; an in_progress, in_review or done task is refused. A task other tasks depend on is refused and the dependents are named; pass detach_dependents:true to delete it and drop those dependencies in the same step. Everything that references the task goes with it (dependencies, manual steps, thread, PR rows, reviews, KB task links, notifications), project statuses are recomputed and the delete is written to the audit log. This cannot be undone. Defaults to the current project.",
-      inputSchema: {
-        key: z.string(),
-        project: z.string().optional(),
-        detach_dependents: z.boolean().optional(),
-      },
+        'You reached a human step on your in_progress task (one of its pending_steps) that a person must do. Records "Waiting for a person" and sends the assignee an alert with the step page link (returned as url). The task is not blocked and stays in_progress. Give a short note saying why you are waiting (never a secret value). Then stop work on this task and pick up another; once list_my_tasks shows human_state submitted or checked (run_status lists it as resumable), resume it with start_task, which ends the park. Parking again after a resume (a step whose proof check failed) parks it again. Calling it again before the proof is sent records nothing new and returns already_parked true; pending_steps show parked_at once parked.',
+      inputSchema: { key: z.string(), stepId: z.string(), note: z.string().max(300).optional() },
     },
-    async ({ key, project, detach_dependents }) => {
-      const picked = pickProject(project);
-      if ("error" in picked) return errorResult(picked.error);
+    async ({ key, stepId, note }) => {
       const res = await api(
-        `/api/agent/projects/${encodeURIComponent(picked.slug)}/tasks/${encodeURIComponent(key)}/delete`,
-        { method: "POST", body: { detach_dependents: detach_dependents ?? false } },
+        `/api/agent/tasks/${encodeURIComponent(key)}/steps/${encodeURIComponent(stepId)}/park`,
+        { method: "POST", body: { note: note ?? "" } },
+      );
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  // A-331: the proof check for a submitted human step.
+  server.registerTool(
+    "record_step_check",
+    {
+      description:
+        "Record whether a submitted human step's proof works (the token authenticates, the URL responds), checked with read_secret where needed. ok false keeps the task out of review and sends the step back to the assignee with your note. ok true on an in_progress task parked on its steps resumes it once no step waits for a person (it leaves run_status parked and resumable). The note (at least 10 characters) says how you checked; never put a secret value in it. Recording ok false needs task.claim or task.review; recording ok true needs task.review and must come from someone other than the task's assignee and the person who sent the proof. Refused on a task you cannot view or a done task.",
+      inputSchema: { key: z.string(), stepId: z.string(), ok: z.boolean(), note: z.string() },
+    },
+    async ({ key, stepId, ok, note }) => {
+      const res = await api(
+        `/api/agent/tasks/${encodeURIComponent(key)}/steps/${encodeURIComponent(stepId)}/check`,
+        { method: "POST", body: { ok, note } },
       );
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
@@ -359,7 +373,7 @@ export function buildServer(
     "get_review_context",
     {
       description:
-        "Reviewer: everything needed to judge one task. Its bundle, the developer's summary, live PR state and check runs, the diff (truncated past 3000 lines), head_sha, the merge guard result and auto_mode, plus review_lane and lane_reasons (a human-lane task is never approved by an agent), sensitive_paths_touched (each { group, path }) and declared_dependencies (the keys given at submit). Pass head_sha to approve_and_merge.",
+        "Reviewer: everything needed to judge one task. Its bundle, the developer's summary, live PR state and check runs, the diff (truncated past 3000 lines), head_sha, the merge guard result, plus review_lane and lane_reasons (a checklist label: what to look at hardest), sensitive_paths_touched (each { group, path }) and declared_dependencies (the keys given at submit). Pass head_sha to record_review_verdict and approve_and_merge.",
       inputSchema: { project: z.string().optional(), task: z.string() },
     },
     async ({ project, task }) => {
@@ -376,16 +390,17 @@ export function buildServer(
     "approve_and_merge",
     {
       description:
-        "Reviewer, Auto Mode only (needs task.review and pr.merge). Approves and merges the task's PR once every guard passes: Auto Mode on, task in review, PR open against the task's target branch, head unchanged since get_review_context (pass its head_sha), no conflicts, the platform check and every CI check passed, the local CI report passed for the head (or a quick report after a rebase), hygiene gate met. A task that waived its KB requirement is refused until you pass kbWaiverAccepted: true, which says you read the waiver reason (in the context bundle) and accept it. A task that changes CI is never merged here: use comment_review. Nothing merges if any fails; the failures come back.",
+        "Reviewer (needs task.review; pr.merge to merge here). Needs `code`: the one-time approval code the person typed to you (get it with request_approval_code: the person reads it on the web review page). Pass exactly what the person typed; never enter, guess or make up a code yourself. The code records the person's approval of this exact head (source plugin); the task then merges once every guard passes. A code is single use, lasts 10 minutes and dies after 5 wrong tries. Other approvals (review page, GitHub) still count, but this tool always needs a code. Without pr.merge the code only records the approval and the platform's merge sweep merges the task once every guard passes. It merges once these guards pass: task in review, PR open against the task's target branch, head unchanged since get_review_context (pass its head_sha), no conflicts, the platform check and every CI check passed, the local CI report passed for the head (or a quick report after a rebase), hygiene gate met. Without a person's approval it is refused with: Waiting for a person to approve. A task that waived its KB requirement waits until a person accepts the waiver on the web review page; an agent never accepts one, and kbWaiverAccepted: true is refused. A task that changes CI is never merged here: use comment_review. Nothing merges if any fails; the failures come back.",
       inputSchema: {
         project: z.string().optional(),
         task: z.string(),
         headSha: z.string(),
         summary: z.string(),
         kbWaiverAccepted: z.boolean().optional(),
+        code: z.string(),
       },
     },
-    async ({ project, task, headSha, summary, kbWaiverAccepted }) => {
+    async ({ project, task, headSha, summary, kbWaiverAccepted, code }) => {
       const picked = pickProject(project);
       if ("error" in picked) return errorResult(picked.error);
       const res = await api("/api/agent/review/merge", {
@@ -395,7 +410,63 @@ export function buildServer(
           task,
           headSha,
           summary,
+          code,
           ...(kbWaiverAccepted !== undefined ? { kbWaiverAccepted } : {}),
+        },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "request_approval_code",
+    {
+      description:
+        "Reviewer or Owner: ask for a one-time approval code for a task in review (key) or a plan draft (draftId). It never returns the code to you: it returns the web page where the person presses Get an approval code. Tell the person to open that page and type the code to you, then pass exactly what they typed to approve_and_merge (task) or approve_plan_draft (draftId). Never enter, guess or make up a code yourself.",
+      inputSchema: {
+        project: z.string().optional(),
+        key: z.string().optional(),
+        draftId: z.string().optional(),
+      },
+    },
+    async ({ project, key, draftId }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      if (!key === !draftId) return errorResult("Pass exactly one of key or draftId");
+      const res = await api("/api/agent/review/approval-code", {
+        method: "POST",
+        body: { project: picked.slug, ...(key ? { task: key } : { draftId }) },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "record_review_verdict",
+    {
+      description:
+        "Reviewer subagent: record your verdict on the task's current head (headSha from get_review_context, or none for a task with no pull request). Advice only: it never approves or merges; a person approves. verdict pass with checked (what you checked: acceptance criteria, DoD, KB, security checklist) leaves the task waiting for a person. verdict fail needs problems (one line each, specific: what is wrong and where) and sends the task back to rework at once with the problems on its thread. A verdict for an old head is refused: read the context again.",
+      inputSchema: {
+        project: z.string().optional(),
+        key: z.string(),
+        headSha: z.string(),
+        verdict: z.enum(["pass", "fail"]),
+        problems: z.array(z.string()).optional(),
+        checked: z.array(z.string()).optional(),
+      },
+    },
+    async ({ project, key, headSha, verdict, problems, checked }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api("/api/agent/review/verdict", {
+        method: "POST",
+        body: {
+          project: picked.slug,
+          task: key,
+          headSha,
+          verdict,
+          problems: problems ?? [],
+          checked: checked ?? [],
         },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
@@ -406,7 +477,7 @@ export function buildServer(
     "request_changes",
     {
       description:
-        "Reviewer, Auto Mode only. Sends the task back to its developer. The note is what the developer's agent works from, so include the context: what is wrong and where, the failing check names with the log lines you read, or for a conflict the base branch and the instruction to rebase and resolve. Use kind rebase when the merge guard says the target branch changed in files this task touches since its CI run: list those paths and say to rebase on the target branch, run serenedge ci --quick, push and resubmit. A rebase send-back never counts against the developer: no review failure, no lost points and no late hours.",
+        "Reviewer (needs task.review). Sends the task back to its developer. The note is what the developer's agent works from, so include the context: what is wrong and where, the failing check names with the log lines you read, or for a conflict the base branch and the instruction to rebase and resolve. Use kind rebase when the merge guard says the target branch changed in files this task touches since its CI run: list those paths and say to rebase on the target branch, run serenedge ci --quick, push and resubmit. A rebase send-back never counts against the developer: no review failure, no lost points and no late hours.",
       inputSchema: {
         project: z.string().optional(),
         task: z.string(),
@@ -430,7 +501,7 @@ export function buildServer(
     "comment_review",
     {
       description:
-        "Reviewer, any mode. Records your recommendation (approve, changes or blocked) on the task thread and alerts the Project Head and reviewers. Use it when Auto Mode is off.",
+        "Reviewer. Records your recommendation (approve, changes or blocked) on the task thread and alerts the Owner and reviewers. It changes nothing else: a person still approves.",
       inputSchema: {
         project: z.string().optional(),
         task: z.string(),
@@ -469,7 +540,7 @@ export function buildServer(
     "record_decision",
     {
       description:
-        "Record a decision on a task's thread (for example one made or relayed on the Project Head's behalf). It is stored as a decision, never as an open question, and logged on the task's activity. kbKey optionally names an existing knowledge base entry the decision refers to. Requires full visibility of the task.",
+        "Record a decision on a task's thread (for example one made or relayed on the Owner's behalf). It is stored as a decision, never as an open question, and logged on the task's activity. kbKey optionally names an existing knowledge base entry the decision refers to. Requires full visibility of the task.",
       inputSchema: {
         key: z.string(),
         decision: z.string().min(5).max(2000),
@@ -501,7 +572,7 @@ export function buildServer(
     "get_task_activity",
     {
       description:
-        "Read a task's activity timeline, oldest first: every gate it passed (claim, start, submit, CI, dod, merge attempts and holds, blocks, rework, dependency and link changes, messages, KB writes, points), with the actor kind (user, agent, system, github, client). The Project Head, the Owner, an admin or a reviewer gets the full view; the task's assignee gets their own view without private data fields. Anyone else is refused.",
+        "Read a task's activity timeline, oldest first: every gate it passed (claim, start, submit, CI, dod, merge attempts and holds, blocks, rework, dependency and link changes, messages, KB writes, points), with the actor kind (user, agent, system, github, client). The Owner, an admin or a reviewer gets the full view; the task's assignee gets their own view without private data fields. Anyone else is refused.",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -514,7 +585,7 @@ export function buildServer(
     "get_project_summary",
     {
       description:
-        "Project tracking type and features (points, money), schedule status, milestone progress and task counts. Defaults to the current project.",
+        "Project tracking type and features (points), schedule status, milestone progress and task counts. Defaults to the current project.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
@@ -531,7 +602,7 @@ export function buildServer(
     "get_release_status",
     {
       description:
-        "Project Head, Owner or admin. The open release PR (dev into main) with its GitHub check runs, the merge commits on dev since the last merged release oldest first (sha, parent_sha, task_key and the task's latest full local CI report), and waiting_for_fixes (the keys of open fix tasks of CI escapes recorded on this release; the release waits for them). release is null when none is open. Defaults to the current project.",
+        "Owner or admin. The open release PR (dev into main) with its GitHub check runs, the merge commits on dev since the last merged release oldest first (sha, parent_sha, task_key and the task's latest full local CI report), and waiting_for_fixes (the keys of open fix tasks of CI escapes recorded on this release; the release waits for them). release is null when none is open. Defaults to the current project.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
@@ -546,7 +617,7 @@ export function buildServer(
     "open_release_pr",
     {
       description:
-        "Project Head, Owner or admin. Opens the release PR from dev into main through the GitHub App, titled Release <date>, listing the tasks merged since the last release. Refused when a release PR is already open or dev has nothing new. A person merges it on GitHub, with a merge commit (a squash or rebase merge keeps main...dev from advancing, so later releases would list old merges again). Defaults to the current project.",
+        "Owner or admin. Opens the release PR from dev into main through the GitHub App, titled Release <date>, listing the tasks merged since the last release. Refused when a release PR is already open or dev has nothing new. A person merges it on GitHub, with a merge commit (a squash or rebase merge keeps main...dev from advancing, so later releases would list old merges again). Defaults to the current project.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
@@ -554,31 +625,6 @@ export function buildServer(
       if ("error" in picked) return errorResult(picked.error);
       const res = await api(`/api/agent/projects/${encodeURIComponent(picked.slug)}/release`, {
         method: "POST",
-      });
-      return res.ok ? textResult(res.data) : errorResult(res.error);
-    },
-  );
-
-  server.registerTool(
-    "report_ci_escape",
-    {
-      description:
-        "Project Head, Owner or admin, after the Head confirmed the finding. Records a CI escape on a done task whose local CI report said pass while its own head fails the same step: a strike against its assignee, a points penalty (the project's CI escape share of the task's credited points, on projects with points), and a linked fix task <KEY>-fix worth 0 points, in progress for the same developer with fixHours as its time box (unassigned when that developer left the project). The release waits for the fix. Defaults to the current project.",
-      inputSchema: {
-        project: z.string().optional(),
-        task: z.string(),
-        releasePrUrl: z.string(),
-        failingStep: z.string(),
-        evidence: z.string(),
-        fixHours: z.number(),
-      },
-    },
-    async ({ project, task, releasePrUrl, failingStep, evidence, fixHours }) => {
-      const picked = pickProject(project);
-      if ("error" in picked) return errorResult(picked.error);
-      const res = await api(`/api/agent/tasks/${encodeURIComponent(task)}/ci-escape`, {
-        method: "POST",
-        body: { project: picked.slug, releasePrUrl, failingStep, evidence, fixHours },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
@@ -719,7 +765,7 @@ export function buildServer(
     "write_kb",
     {
       description:
-        "Project Head or admin only (needs kb.approve). Writes a KB change outside any task: live at once and already reviewed, including conventions and deprecations. Omit entryKey for a new entry. To change an entry pass entryKey and the baseVersion you read with read_kb; on a version conflict, merge into the returned body and retry. deprecate: true with entryKey deprecates it. changeNote (3 to 500 characters) is recorded in the version history. Developers working a task use propose_kb instead. Editing a deprecated entry without deprecate: true keeps it deprecated; there is no way to reactivate one with this tool, use the web editor. Defaults to the current project.",
+        "Owner or admin only (needs kb.approve). Writes a KB change outside any task: live at once and already reviewed, including conventions and deprecations. Omit entryKey for a new entry. To change an entry pass entryKey and the baseVersion you read with read_kb; on a version conflict, merge into the returned body and retry. deprecate: true with entryKey deprecates it. changeNote (3 to 500 characters) is recorded in the version history. Developers working a task use propose_kb instead. Editing a deprecated entry without deprecate: true keeps it deprecated; there is no way to reactivate one with this tool, use the web editor. Defaults to the current project.",
       inputSchema: {
         project: z.string().optional(),
         type: z.enum([
@@ -799,7 +845,7 @@ export function buildServer(
     "list_linked_projects",
     {
       description:
-        "List the projects linked to the current project and which knowledge base entry kinds each one shares with it. Linked knowledge is read only: you can search and read it, never write it. Defaults to the current project.",
+        "List the projects linked to the current project, the link groups they share with it, and which knowledge base entry kinds each one shares with it. Linked knowledge is read only: you can search and read it, never write it. Defaults to the current project.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
@@ -816,18 +862,20 @@ export function buildServer(
     "ask_linked_kb",
     {
       description:
-        "Search the knowledge bases of projects linked to the current project, for example the backend's API decisions while you work on the mobile app. Returns key, title, type, the owning project slug and a snippet per hit, merged by relevance. Pass linked with a project slug to search only that one. Read a hit in full with read_linked_kb.",
+        "Search the knowledge bases of projects linked to the current project, for example the backend's API decisions while you work on the mobile app. Returns key, title, type, the owning project slug and a snippet per hit, merged by relevance. Pass linked with a project slug to search only that one, or group with a link group name to search only that group's projects. Read a hit in full with read_linked_kb.",
       inputSchema: {
         question: z.string(),
         linked: z.string().optional(),
+        group: z.string().optional(),
         project: z.string().optional(),
       },
     },
-    async ({ question, linked, project }) => {
+    async ({ question, linked, group, project }) => {
       const picked = pickProject(project);
       if ("error" in picked) return errorResult(picked.error);
       const params = new URLSearchParams({ project: picked.slug, q: question });
       if (linked) params.set("linked", linked);
+      if (group) params.set("group", group);
       const res = await api(`/api/agent/linked/search?${params.toString()}`);
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
@@ -1026,19 +1074,50 @@ export function buildServer(
     },
   );
 
+  // A-330: one secret value from the vault, audited on the server.
+  server.registerTool(
+    "read_secret",
+    {
+      description:
+        "Read one secret value from the project vault for an environment, to use it in a command or a local untracked file. Requires secrets.read, and the owner can turn agent reads off per environment. Every read is audited and shows in the activity log (name and environment only); pass task when the read is for a task. Never print the value, never write it into a file under version control, and never paste it into a task thread, a review comment or the KB. Defaults to the current project.",
+      inputSchema: {
+        name: z.string(),
+        environment: z.string(),
+        task: z.string().optional(),
+        project: z.string().optional(),
+      },
+    },
+    async ({ name, environment, task, project }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api("/api/agent/env/secret", {
+        method: "POST",
+        body: { project: picked.slug, name, environment, ...(task ? { task } : {}) },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
   server.registerTool(
     "submit_plan",
     {
       description:
-        'Validate a project plan (milestones, tasks, conventions) and diff it against existing tasks. Every plan object is strict: an unknown key is an error naming it. Each task needs description, acceptanceCriteria, definitionOfDone, estimateHours, securityNotes and (unless type manual) agentPrompt; optional securityFlags, reviewLane:"human", testedBy (test task tempIds) and allowLarge. Manual steps take title, instructions, owner, accountOwner, proof, envVarName, reviewCheck and hours. readinessScore is not accepted: the server scores readiness. apply:false (default) is a dry run - review the diff and the summary (task count, manual work and hours, tasks that need a human reviewer and why, security-flagged tasks, total hours, dev and ui tasks with no test task, and a readiness score per task), then call again with apply:true (requires plan.write) to create/update the tasks, dependencies, env vars and KB entries. On a project that uses points (get_project_summary features.points), every new task must be priceable: give it manualEffort and agentEffort (1 to 5) or points, otherwise it is rejected. On a project without points, effort and points are ignored. On a project\'s first plan every kbSeed and convention must [[wikilink]] another seed or convention (the KB concept map), or the plan is rejected; later plans return kb_warnings for unconnected seeds and dangling links instead. On a project with a linked repo, a task may set ciFoundation:true (the CI foundation task: it adds .serenedge/ci.json, a local CI command and a GitHub workflow; it is always a deploy task and a CI change) or ciChange:true (a task that changes the CI files). A task whose description, agentPrompt, acceptanceCriteria, definitionOfDone or manual steps name a CI file (.serenedge/, .github/workflows/ or a ci.json files entry) is planned as a CI change unless it sets ciChange:false, and ci_warnings lists each such task. ciFoundation applies only to new tasks; ciChange can be turned on by an update but never off. A person reviews and merges such tasks. The first plan must have exactly one ciFoundation task, and on apply every other new task depends on it, so it must not depend on a task of the same plan; a later plan is rejected the same way while the target branch has no .serenedge/ci.json and no open foundation task exists. To plan the work for a client revision request, pass revision (e.g. REV-3, needs revision.plan): the new tasks are then created as revision tasks paid from the revision budget (revision points), and the request moves to planned. A revision plan may only add new tasks. Defaults to the current project.',
+        'Validate a project plan (milestones, tasks, conventions) and diff it against existing tasks, or (apply:true) store it as an iteration plan draft that a person approves; it never changes the board itself. submit_plan_draft is the general form for every kind of plan change. Every plan object is strict: an unknown key is an error naming it. Each task needs description, acceptanceCriteria, definitionOfDone, estimateHours, securityNotes and (unless type manual) agentPrompt; optional securityFlags, reviewLane:"human", testedBy (test task tempIds), allowLarge and paths (the files the task is likely to change). Manual steps take title, instructions, owner, accountOwner, proof, envVarName, reviewCheck and hours. readinessScore is not accepted: the server scores readiness. apply:false (default) is a dry run - review the diff and the summary (task count, manual work and hours, tasks that need a human reviewer and why, security-flagged tasks, total hours, dev and ui tasks with no test task, and a readiness score per task), then call again with apply:true (requires plan.write). apply:true never writes tasks: it creates an iteration plan draft (the same as submit_plan_draft with kind iteration; pass iteration { goal, problems, approach } to name it) that a person approves, and returns draftId and url. Nothing is written until someone holding plan.write approves the draft on the Plan tab (or you pass the code they typed to approve_plan_draft), which then opens the next iteration and creates/updates the tasks, dependencies, env vars and KB entries. On a project that uses points (get_project_summary features.points), every new task must be priceable: give it manualEffort and agentEffort (1 to 5) or points, otherwise it is rejected. On a project without points, effort and points are ignored. On a project\'s first plan every kbSeed and convention must [[wikilink]] another seed or convention (the KB concept map), or the plan is rejected; later plans return kb_warnings for unconnected seeds and dangling links instead. On a project with a linked repo, a task may set ciFoundation:true (the CI foundation task: it adds .serenedge/ci.json, a local CI command and a GitHub workflow; it is always a deploy task and a CI change) or ciChange:true (a task that changes the CI files). A task whose description, agentPrompt, acceptanceCriteria, definitionOfDone or manual steps name a CI file (.serenedge/, .github/workflows/ or a ci.json files entry) is planned as a CI change unless it sets ciChange:false, and ci_warnings lists each such task. ciFoundation applies only to new tasks; ciChange can be turned on by an update but never off. A person reviews and merges such tasks. The first plan must have exactly one ciFoundation task, and on apply every other new task depends on it, so it must not depend on a task of the same plan; a later plan is rejected the same way while the target branch has no .serenedge/ci.json and no open foundation task exists. To plan the work for a client revision request, pass revision (e.g. REV-3, needs revision.plan): the new tasks are then created as revision tasks (revision points), and the request moves to planned. A revision plan may only add new tasks. Defaults to the current project.',
       inputSchema: {
         project: z.string().optional(),
         plan: z.any(),
         apply: z.boolean().optional(),
         revision: z.string().optional(),
+        iteration: z
+          .object({
+            goal: z.string(),
+            problems: z.string().optional(),
+            approach: z.string().optional(),
+          })
+          .optional(),
       },
     },
-    async ({ project, plan, apply, revision }) => {
+    async ({ project, plan, apply, revision, iteration }) => {
       const picked = pickProject(project);
       if ("error" in picked) return errorResult(picked.error);
       const res = await api("/api/agent/plan", {
@@ -1048,6 +1127,182 @@ export function buildServer(
           plan,
           apply: apply ?? false,
           ...(revision ? { revision } : {}),
+          ...(iteration ? { iteration } : {}),
+        },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  // --- Plan drafts (A-334) ---------------------------------------------------
+  // Every plan change is a draft a person approves: the agent drafts, the
+  // person reads it on the Plan tab and approves there, or types a one-time
+  // code to the agent for approve_plan_draft.
+
+  server.registerTool(
+    "get_brief",
+    {
+      description:
+        "The project brief (what is being built, for whom and why) with its version, or brief null before the first plan writes one. Read it before drafting a plan. A change to the brief is a submit_plan_draft of kind brief. Requires plan.read. Defaults to the current project.",
+      inputSchema: { project: z.string().optional() },
+    },
+    async ({ project }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api(`/api/agent/brief?project=${encodeURIComponent(picked.slug)}`);
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "get_iterations",
+    {
+      description:
+        "Every iteration of the project, newest first: number, goal, the problems that led to it, the approach, status (the open one is the current iteration), outcome once closed, and task and done counts. Read it with get_brief before drafting the next iteration. Requires plan.read. Defaults to the current project.",
+      inputSchema: { project: z.string().optional() },
+    },
+    async ({ project }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api(`/api/agent/iterations?project=${encodeURIComponent(picked.slug)}`);
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "submit_plan_draft",
+    {
+      description:
+        "Store a plan change as a draft that a person approves; nothing on the board changes until then. Requires plan.write (and revision.plan for a revision). kind and payload: iteration { iteration: { goal, problems, approach }, plan (the submit_plan schema), brief?, revision? } opens the next iteration with the plan's tasks; edit { tasks: [{ key, set: { title, description, acceptanceCriteria, definitionOfDone, agentPrompt, estimateHours, paths, dependsOnKeys, blocksKeys, humanSteps } }] } changes existing tasks (only the fields given); delete { keys, reason } removes tasks that have not started (reason at least 15 characters); rework { sourceKey, problems, plan } adds tasks that fix a failed task; brief { body } writes a new brief version. summary is an optional one line. The same dry run as a preview runs first: an invalid draft comes back as ok false with errors and stores nothing. Returns draftId, url (the draft page) and the preview. Give the person the url; approve only with approve_plan_draft and the code they type to you. Defaults to the current project.",
+      inputSchema: {
+        project: z.string().optional(),
+        kind: z.enum(["iteration", "edit", "delete", "rework", "brief"]),
+        payload: z.record(z.string(), z.unknown()),
+        summary: z.string().optional(),
+      },
+    },
+    async ({ project, kind, payload, summary }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api("/api/agent/plan/drafts", {
+        method: "POST",
+        body: { project: picked.slug, kind, payload, ...(summary ? { summary } : {}) },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "list_plan_drafts",
+    {
+      description:
+        "The project's plan drafts, newest first: id, kind, status (draft, approved or discarded), summary, preview, url, whether you created it, and when, how (web or plugin) and why it was decided. Pass status to list one kind, e.g. draft for the ones waiting for a person. Requires plan.read. Defaults to the current project.",
+      inputSchema: {
+        project: z.string().optional(),
+        status: z.enum(["draft", "approved", "discarded"]).optional(),
+      },
+    },
+    async ({ project, status }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const query = new URLSearchParams({ project: picked.slug });
+      if (status) query.set("status", status);
+      const res = await api(`/api/agent/plan/drafts?${query.toString()}`);
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "approve_plan_draft",
+    {
+      description:
+        "Approve a plan draft with `code`: the one-time approval code the person typed to you. Get it with request_approval_code (draftId): the person reads the draft and the code on its web page. Pass exactly what the person typed; never enter, guess or make up a code yourself. The approval is the person's (source plugin) and needs their plan.write. A code is single use, lasts 10 minutes and dies after 5 wrong tries. The draft is checked against the board again: when a task it touches changed since it was drafted, or another iteration opened, it is refused with the reasons and nothing is applied (draft it again). Refusals that can be known first come before the code is used up; only a change landing during the approval itself refuses it after the code is spent. Returns the keys of the tasks it created. Defaults to the current project.",
+      inputSchema: { project: z.string().optional(), draftId: z.string(), code: z.string() },
+    },
+    async ({ project, draftId, code }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api(`/api/agent/plan/drafts/${encodeURIComponent(draftId)}/approve`, {
+        method: "POST",
+        body: { project: picked.slug, code },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "discard_plan_draft",
+    {
+      description:
+        "Discard an open plan draft with a reason (at least 15 characters), for example when the person picked another approach or the draft went stale. Changes no task. Its author may discard it; anyone else needs plan.write. Defaults to the current project.",
+      inputSchema: { project: z.string().optional(), draftId: z.string(), reason: z.string() },
+    },
+    async ({ project, draftId, reason }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api(`/api/agent/plan/drafts/${encodeURIComponent(draftId)}/discard`, {
+        method: "POST",
+        body: { project: picked.slug, reason },
+      });
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  // --- Orchestration (A-334) -------------------------------------------------
+
+  server.registerTool(
+    "run_status",
+    {
+      description:
+        "What you can work on now in the project, for an orchestrator: iteration (the open one's number and goal), rework (your tasks sent back and not picked up: start_rework them first), inProgress (your assigned or in_progress tasks), ready (tasks nobody holds that your permissions let you claim and work, from the open iteration unless it has none; human-only tasks are left out), parked (your tasks an agent parked on a human step and has not resumed), resumable (parked tasks whose proof is in: resume each with start_task, which takes it out of parked and resumable; an agent's passed record_step_check does the same) and awaitingApproval (your tasks in review, waiting for a person). Each row: key, title, type, status, paths (the files it likely changes: its plan paths and its KB entries' codePaths; empty means it could touch anything), humanState and points. Run two tasks side by side only when their paths do not overlap; a task with empty paths runs alone. A task another person holds is never offered. Defaults to the current project.",
+      inputSchema: { project: z.string().optional() },
+    },
+    async ({ project }) => {
+      const picked = pickProject(project);
+      if ("error" in picked) return errorResult(picked.error);
+      const res = await api(`/api/agent/run-status?project=${encodeURIComponent(picked.slug)}`);
+      return res.ok ? textResult(res.data) : errorResult(res.error);
+    },
+  );
+
+  server.registerTool(
+    "check_submit",
+    {
+      description:
+        "Before submit_for_review: what the submit would be refused for, without submitting. Takes the same fields as submit_for_review and runs the same checks: a summary and prUrl are given (the submit refuses without them), who holds the task and its status, the KB gate, the Definition of Done, stale KB entries, environment variables, the CI report, human steps, PR size, sensitive paths and dependency keys. Writes nothing (no status change, no activity entry). Returns ok and missing, the list to fix; fix every item, then submit. Pass project only when the key is in more than one of your projects. Without prUrl the checks that need the pull request are skipped.",
+      inputSchema: {
+        key: z.string(),
+        project: z.string().optional(),
+        summary: z.string().optional(),
+        prUrl: z.string().optional(),
+        kbWaiverReason: z.string().optional(),
+        dodChecks: z.array(z.object({ item: z.string(), evidence: z.string().min(3) })).optional(),
+        dependsOnKeys: z.array(z.string()).optional(),
+        kbReconfirm: z
+          .array(z.union([z.string(), z.object({ key: z.string(), reason: z.string().min(15) })]))
+          .optional(),
+      },
+    },
+    async ({
+      key,
+      project,
+      summary,
+      prUrl,
+      kbWaiverReason,
+      dodChecks,
+      dependsOnKeys,
+      kbReconfirm,
+    }) => {
+      const res = await api(`/api/agent/tasks/${encodeURIComponent(key)}/check-submit`, {
+        method: "POST",
+        body: {
+          ...(project ? { project } : {}),
+          ...(summary ? { summary } : {}),
+          ...(prUrl ? { prUrl } : {}),
+          ...(kbWaiverReason ? { kbWaiverReason } : {}),
+          ...(dodChecks && dodChecks.length > 0 ? { dodChecks } : {}),
+          ...(dependsOnKeys && dependsOnKeys.length > 0 ? { dependsOnKeys } : {}),
+          ...(kbReconfirm && kbReconfirm.length > 0 ? { kbReconfirm } : {}),
         },
       });
       return res.ok ? textResult(res.data) : errorResult(res.error);
@@ -1058,7 +1313,7 @@ export function buildServer(
     "draft_tasks_context",
     {
       description:
-        "Get the raw materials to draft plan-schema tasks from a description: project conventions, the closest KB entries, an example plan, and the drafter prompt. Draft the tasks yourself, then call submit_plan with apply:false to preview and apply:true once approved. Requires task.create. Defaults to the current project.",
+        "Get the raw materials to draft plan-schema tasks from a description: project conventions, the closest KB entries, an example plan, and the drafter prompt. Draft the tasks yourself, then call submit_plan with apply:false to preview, and submit_plan_draft (kind iteration) to store the draft a person approves. Requires task.create. Defaults to the current project.",
       inputSchema: { project: z.string().optional(), intent: z.string() },
     },
     async ({ project, intent }) => {
@@ -1076,29 +1331,13 @@ export function buildServer(
     "get_risk_context",
     {
       description:
-        "Compute a fresh risk summary (stale in-review tasks, the longest blocked chain, overdue tasks, KB entries that may be out of date) and get a prompt to write a short narrative from it. Write the narrative yourself, then call submit_risk_narrative. Requires plan.write. Defaults to the current project.",
+        "Compute a fresh risk summary (stale in-review tasks, the longest blocked chain, overdue tasks, KB entries that may be out of date) and get a prompt to write a short narrative from it. Write the narrative yourself and show it in the chat. Requires plan.write. Defaults to the current project.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {
       const picked = pickProject(project);
       if ("error" in picked) return errorResult(picked.error);
       const res = await api(`/api/agent/risk/context?project=${encodeURIComponent(picked.slug)}`);
-      return res.ok ? textResult(res.data) : errorResult(res.error);
-    },
-  );
-
-  server.registerTool(
-    "submit_risk_narrative",
-    {
-      description:
-        "Post the narrative you wrote for a risk summary (from get_risk_context's summaryId) back to the platform.",
-      inputSchema: { summaryId: z.string(), narrative: z.string() },
-    },
-    async ({ summaryId, narrative }) => {
-      const res = await api(`/api/agent/risk/${encodeURIComponent(summaryId)}`, {
-        method: "POST",
-        body: { narrative },
-      });
       return res.ok ? textResult(res.data) : errorResult(res.error);
     },
   );
@@ -1124,7 +1363,7 @@ export function buildServer(
     "list_my_projects",
     {
       description:
-        "Every open SerenEdge project you can work in (completed projects are closed to the CLI), with your roles and open task count. The one mapped to this repo is marked `current`.",
+        "Every open SerenEdge project you can work in (archived projects are closed to the CLI), with your roles and open task count. The one mapped to this repo is marked `current`.",
       inputSchema: {},
     },
     async () => {
@@ -1134,7 +1373,7 @@ export function buildServer(
       if (!res.ok) return errorResult(res.error);
       // The spread passes roles and open_tasks through, as the tool
       // description promises.
-      // A completed project is closed to the CLI, so it is no longer in the
+      // An archived project is closed to the CLI, so it is no longer in the
       // list. A repo can still be mapped to one: say so instead of showing it
       // as current.
       const stillOpen = c.project !== null && res.projects.some((p) => p.slug === c.project);
@@ -1142,7 +1381,7 @@ export function buildServer(
         current: stillOpen ? c.project : null,
         ...(c.project && !stillOpen
           ? {
-              note: `This repo is mapped to "${c.project}", which is completed or no longer available to you, so it is closed to the CLI. Pick another project with switch_project.`,
+              note: `This repo is mapped to "${c.project}", which is archived or no longer available to you, so it is closed to the CLI. Pick another project with switch_project.`,
             }
           : {}),
         projects: res.projects.map((p) => ({ ...p, current: p.slug === c.project })),

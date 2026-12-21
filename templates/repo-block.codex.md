@@ -28,8 +28,9 @@ MCP server is configured (`serenedge mcp`).
 - Never commit to the default branch or `dev`. Never touch a task that is not
   yours.
 - If you cannot go on, call `flag_blocked` with a specific reason. Reviewers
-  use `get_review_queue`, `get_review_context`, `approve_and_merge` (Auto
-  Mode), `request_changes` (Auto Mode) and `comment_review`.
+  use `get_review_queue`, `get_review_context`, `approve_and_merge` (only
+  with the code the person types), `request_changes` and
+  `comment_review`.
 
 ### Knowledge base
 
@@ -38,7 +39,7 @@ MCP server is configured (`serenedge mcp`).
 - Record what lands: `interface`, `decision`, `ui_system`, `environment`.
   Every new entry links to a related one with a `[[wikilink]]`. To edit an
   entry pass its `entryKey` and the `baseVersion` you read.
-- Project Head or admin: `write_kb` changes the KB outside any task (live and
+- Owner or admin: `write_kb` changes the KB outside any task (live and
   reviewed). Developers use `propose_kb` inside a task.
 - Conventions are rules. An entry marked unreviewed (`reviewed: false`) is
   usable, but the code wins if they disagree.
@@ -48,8 +49,8 @@ MCP server is configured (`serenedge mcp`).
 
 ### Rules
 
-- Manual steps in a task are for a person. Do not perform them. Auto Mode never claims
-  a task with manual steps: claim it on the board, finish each step with its
-  proof, and a different reviewer verifies it step by step. Tasks with manual
-  work, security flags or CI changes always get a human review.
+- Manual steps in a task are for a person. Do not perform them: at a pending
+  step call `park_for_human` and stop work on that task. Only a task that is
+  all manual steps is claimed on the board. Tasks with manual work, security
+  flags or CI changes always get a human review.
 - Never commit secrets or `.env` files. No new dependencies without asking.

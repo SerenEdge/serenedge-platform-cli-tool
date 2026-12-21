@@ -6,13 +6,14 @@
 
 /**
  * The oldest serenedge CLI (and the MCP server bundled with it) the agent API
- * accepts. 1.3.0 is the first release that sends both `dodChecks` on
- * submit_for_review and `diffFingerprint` on CI reports; an older one was
- * refused on its first submit with nothing telling the user to update
- * (SLURM-1). Raise this whenever the server starts requiring something only a
- * newer CLI sends.
+ * accepts. 1.3.0 was the first release that sends both `dodChecks` on
+ * submit_for_review and `diffFingerprint` on CI reports (SLURM-1). 1.4.0
+ * (A-335) ships the v2 Claude Code plugin: `plan`, `run` and `kb` with the
+ * builder and reviewer agents, in place of the v1 commands that drive tools
+ * and flows v2 removes. Raise this whenever the server starts requiring
+ * something only a newer CLI sends.
  */
-export const MIN_CLI_VERSION = "1.3.0";
+export const MIN_CLI_VERSION = "1.4.0";
 
 /** Strict major.minor.patch, the only form the env override accepts. */
 const SEMVER = /^\d+\.\d+\.\d+$/;

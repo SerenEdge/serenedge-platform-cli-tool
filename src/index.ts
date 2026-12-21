@@ -482,7 +482,7 @@ async function repoInitCmd(opts: { project?: string; dryRun?: boolean }): Promis
     project: { slug: string; name: string; key: string; can_plan_write: boolean };
   };
   if (!project.can_plan_write) {
-    console.error("Only a Project Head can initialise this repo.");
+    console.error("Only an Owner can initialise this repo.");
     process.exit(1);
   }
 
@@ -650,7 +650,7 @@ function installCodex(): void {
     console.log(`Added the serenedge MCP server to ${configToml}`);
   }
   console.log(
-    "\nThe workflow instructions live in your repo's AGENTS.md. Your Project Head writes them with `serenedge repo init`; check with `serenedge repo status`.",
+    "\nThe workflow instructions live in your repo's AGENTS.md. Your Owner writes them with `serenedge repo init`; check with `serenedge repo status`.",
   );
 }
 
@@ -672,7 +672,7 @@ function installJsonAgent(agent: JsonAgent): void {
     console.log(`Added the serenedge MCP server to ${path}`);
   }
   console.log(
-    "\nRestart the agent so it picks up the server. The workflow instructions live in your repo (AGENTS.md, GEMINI.md, .github/copilot-instructions.md). Your Project Head writes them with `serenedge repo init`; check with `serenedge repo status`.",
+    "\nRestart the agent so it picks up the server. The workflow instructions live in your repo (AGENTS.md, GEMINI.md, .github/copilot-instructions.md). Your Owner writes them with `serenedge repo init`; check with `serenedge repo status`.",
   );
 }
 
@@ -800,7 +800,7 @@ const repo = program
   );
 repo
   .command("init")
-  .description("Write or refresh the SerenEdge block (Project Head)")
+  .description("Write or refresh the SerenEdge block (Owner)")
   .option("--project <slug>", "Project slug (defaults to this repo's mapping)")
   .option("--dry-run", "Show what would change and write nothing")
   .action(repoInitCmd);

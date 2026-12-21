@@ -106,19 +106,15 @@ Other agents (`cursor`, `gemini`, `antigravity`, `windsurf`, `opencode`, `copilo
 
 For Claude Code, `install claude-code` copies the plugin locally, registers it as a marketplace, and installs it from there (or prints the two commands if Claude Code isn't on your `PATH`). It registers the `serenedge` MCP server and this command pack:
 
-| Command             | What it does                                                        |
-| -------------------- | --------------------------------------------------------------------- |
-| `/serenedge next`   | Pick the next task, claim and start it, load its full context.      |
-| `/serenedge done`   | Only when finished: run tests, push, open the PR to `dev`, submit.   |
-| `/serenedge rework` | Pick up a task sent back for changes; starts the rework clock.     |
-| `/serenedge context` | Load the task's linked knowledge-base entries.                     |
-| `/serenedge ask`    | Ask the project knowledge base a question.                          |
-| `/serenedge plan`   | Draft or update the task plan (Project Head).                       |
-| `/serenedge revise` | Plan revision tasks from a client request (Project Head).           |
-| `/serenedge update` | Write a client-facing progress update (Project Head).               |
-| `/serenedge risk`   | Write the project risk narrative (Project Head).                    |
-| `/serenedge linked` | Answer from the knowledge bases of linked projects (read only).     |
-| `/serenedge release` | Open the release PR from `dev` into `main` (Project Head).         |
+| Command                | What it does                                                          |
+| ---------------------- | --------------------------------------------------------------------- |
+| `/serenedge:plan`      | Draft or change the task plan as a draft a person approves (Project Head). |
+| `/serenedge:run`       | Build the open iteration's tasks with the builder and reviewer agents until nothing is workable. |
+| `/serenedge:kb`        | Add to, update or ask the project knowledge base, or ask linked projects. |
+| `/serenedge:project`   | Show or switch the project this repo is mapped to.                    |
+| `/serenedge:setup`     | Set up SerenEdge on this machine and map this repo to a project.      |
+
+The plugin also ships two subagents, `builder` and `reviewer`, that `/serenedge:run` drives. The v1 commands (`next`, `done`, `rework`, `context`, `ask`, `revise`, `update`, `risk`, `linked`, `release`, `auto`, `graph`, `review`) are gone in 1.4.0. The Codex pack stays on the v1 flow.
 
 Other commands:
 
@@ -133,18 +129,11 @@ Other commands:
 | `serenedge status [--offline] [--json]`          | Sign-in state, mapped project, and this CLI's version against the server minimum. |
 | `serenedge self-update`                          | In a git clone of this repo: `git pull --ff-only`, `pnpm install`, `pnpm build`. Then rerun `serenedge install <agent>` and restart the agent session. |
 
-MCP tools added in 1.3.0:
-
-| Tool                | What it does                                                        |
-| -------------------- | --------------------------------------------------------------------- |
-| `get_task_activity` | Read a task's activity timeline (every gate, actor and message), oldest first. |
-| `record_decision`   | Record a decision on a task's thread, never as an open question.    |
-| `ask_task_question` | Now takes `blocking: true`: the task cannot merge while the question is open. |
-| `delete_task`       | Delete a task that has not started (Project Head).                  |
+MCP tools in 1.4.0 follow the v2 flow (plan drafts, runs, the knowledge base); `delete_task` and `report_ci_escape` are no longer agent tools.
 
 ### Version gate
 
-Every CLI and MCP call sends its version in the `X-Serenedge-Cli-Version` header. A server whose minimum is newer answers `426` with a message to run `serenedge self-update` and restart the agent session; the CLI records that minimum so `serenedge status` and the session-start hook warn before the next refusal. 1.3.0 is the first version a current server accepts.
+Every CLI and MCP call sends its version in the `X-Serenedge-Cli-Version` header. A server whose minimum is newer answers `426` with a message to run `serenedge self-update` and restart the agent session; the CLI records that minimum so `serenedge status` and the session-start hook warn before the next refusal. 1.4.0 is the first version a current server accepts.
 
 Every call is authenticated with your device token and checked by the same permission engine as the web app: you only ever see tasks your roles can work. Signed-in devices show up under Settings, Connected devices, on the web app, where you can revoke one at any time.
 

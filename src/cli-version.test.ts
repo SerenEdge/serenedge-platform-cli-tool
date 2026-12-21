@@ -52,19 +52,19 @@ describe("cli version constants", () => {
     expect(CLI_VERSION_HEADER).toBe("x-serenedge-cli-version");
   });
 
-  it("the minimum is the first release that sends dodChecks and diffFingerprint", () => {
-    expect(MIN_CLI_VERSION).toBe("1.3.0");
+  it("the minimum is the first release that ships the v2 plugin (A-335)", () => {
+    expect(MIN_CLI_VERSION).toBe("1.4.0");
   });
 
   it("the env var MIN_CLI_VERSION overrides the default", () => {
-    expect(minCliVersion({})).toBe("1.3.0");
+    expect(minCliVersion({})).toBe("1.4.0");
     expect(minCliVersion({ MIN_CLI_VERSION: "0.0.0" })).toBe("0.0.0");
     expect(minCliVersion({ MIN_CLI_VERSION: " 1.4.2 " })).toBe("1.4.2");
   });
 
   it("an invalid MIN_CLI_VERSION is ignored", () => {
     for (const bad of ["", "1.3", "v1.3.0", "1.3.0-beta", "latest", "1.x.0"]) {
-      expect(minCliVersion({ MIN_CLI_VERSION: bad })).toBe("1.3.0");
+      expect(minCliVersion({ MIN_CLI_VERSION: bad })).toBe("1.4.0");
     }
   });
 

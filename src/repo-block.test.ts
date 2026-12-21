@@ -110,25 +110,26 @@ describe("repoBlockState", () => {
 });
 
 describe("shipped templates", () => {
-  it("is version 7 and both templates tell the agent to run serenedge ci", () => {
-    expect(REPO_BLOCK_VERSION).toBe(7);
+  it("is version 10 and both templates tell the agent to run serenedge ci and park on human steps", () => {
+    expect(REPO_BLOCK_VERSION).toBe(10);
     for (const name of ["repo-block.claude.md", "repo-block.codex.md"]) {
       const text = readFileSync(new URL(`../templates/${name}`, import.meta.url), "utf8");
       expect(text).toContain("`serenedge ci`");
       expect(text).toMatch(/never edit CI\s+files/i);
-      expect(text).toMatch(/Auto Mode never claims/);
+      expect(text).toContain("`park_for_human`");
+      expect(text).not.toMatch(/Auto Mode never claims/);
     }
   });
 
-  it("reports a v2 block as outdated and a v7 block as current", () => {
+  it("reports a v9 block as outdated and a v10 block as current", () => {
     expect(
-      repoBlockState(`${repoBlockStart(2)}
+      repoBlockState(`${repoBlockStart(9)}
 x
 ${REPO_BLOCK_END}
 `),
     ).toBe("outdated");
     expect(
-      repoBlockState(`${repoBlockStart(7)}
+      repoBlockState(`${repoBlockStart(10)}
 x
 ${REPO_BLOCK_END}
 `),

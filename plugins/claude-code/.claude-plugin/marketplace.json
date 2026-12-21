@@ -6,7 +6,7 @@
     {
       "name": "serenedge",
       "source": "./",
-      "description": "SerenEdge delivery platform: claim, work and submit tasks from your coding agent."
+      "description": "SerenEdge delivery platform: plan iterations, build them with builder and reviewer agents, and keep the knowledge base, from your coding agent."
     }
   ]
 }
