@@ -33,7 +33,12 @@ export function cliVersion(): string {
  */
 export async function agentFetch(
   url: string,
-  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<Response> {
   const res = await fetch(url, {
     ...init,

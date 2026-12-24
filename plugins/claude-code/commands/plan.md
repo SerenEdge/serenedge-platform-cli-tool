@@ -13,6 +13,11 @@ is false, say planning on this project is limited by the Owner, that you can
 still explain the board, and stop. Note `features.points`: on a project with
 points every new task is priced.
 
+Then call `get_project_rules`: the owner's standing instructions. Plan within
+them, and write the ones a task depends on into its `agentPrompt`. If the
+request conflicts with a rule, say so before you draft and let the person
+decide.
+
 ## Starting point
 
 1. Read where the project stands:
@@ -59,6 +64,11 @@ the free text that led to this iteration. Rules for every task in `plan`:
 
 - One task is one reviewable pull request, under 800 changed lines, and a
   vertical slice that leaves the app building, tested and working.
+- `delivery`: leave it out for a pull request. Set `"result"` only for work
+  with nothing to merge (research, an account set up, a document kept
+  elsewhere): it is submitted as a written result, and a reviewer approves
+  that. With an `agentPrompt` an agent does it; without one a person does.
+  Never use it for work that changes the repo.
 - One `type`: `ui`, `dev`, `test` or `deploy`. Never use the `manual` type
   (it is refused): work a person must do is a human step inside the task
   that needs it, or a task made only of human steps (no `agentPrompt`) when
@@ -76,7 +86,7 @@ the free text that led to this iteration. Rules for every task in `plan`:
   `acceptanceCriteria` (testable statements), `definitionOfDone` (a
   `- [ ] ...` checklist), `estimateHours`, `securityNotes` (what the
   reviewer checks, or why nothing applies), and `agentPrompt` unless the task
-  is only human steps. The `agentPrompt` names the files to touch, the first
+  is only human steps or a person delivers its written result. The `agentPrompt` names the files to touch, the first
   failing test to write, and the approach, so a builder can work from it
   alone.
 - `securityFlags` from `auth`, `permissions`, `payments`, `secrets`,
@@ -105,9 +115,17 @@ person who has never done it can:
   cost, and anything irreversible.
 - `fields` is the proof form, one entry per item to send back:
   `{ key, label, kind, envVarName?, environment?, pattern?, help? }` with
-  `kind` one of `secret`, `text`, `url` or `file`. A `secret` field names
+  `kind` one of `secret`, `text`, `url` or `file`. `url` is for a result that
+  has an address: it takes a link of any kind or a short text. `file` is for a
+  screenshot or document: the person uploads it (PNG, JPG, WebP, PDF or plain
+  text, up to 5 MB), or gives a link or a short text instead. An id, a host
+  name or a setting is `text`. A `pattern` checks typed values only, and a
+  `url` field with a `pattern` takes no upload; to insist on a web link use
+  `pattern: "^https://"`. A `secret` field names
   `envVarName` and `environment`: the value goes to the vault, and agents
-  read it later with `read_secret`. Use `pattern` to validate a format.
+  read it later with `read_secret`. `environment` is one of the names in
+  `environments` of `get_project_summary` (a new project has `dev`,
+  `staging` and `prod`); any other name is refused. Use `pattern` to validate a format.
 - `estimateHours` covers the step `hours`, and is more when the task also
   has an `agentPrompt`.
 
@@ -124,7 +142,8 @@ Every change to the plan is a draft too, through `submit_plan_draft`:
 - **Edit tasks**: kind `edit`, `{ tasks: [{ key, set: { ... } }] }`, setting
   only the fields that change (`title`, `description`, `acceptanceCriteria`,
   `definitionOfDone`, `agentPrompt`, `estimateHours`, `paths`,
-  `dependsOnKeys`, `blocksKeys`, `humanSteps`).
+  `dependsOnKeys`, `blocksKeys`, `humanSteps`, and `delivery` until the task
+  is in review).
 - **Delete tasks**: kind `delete`, `{ keys, reason }`, with a reason of at
   least 15 characters. Only tasks that have not started.
 - **Rework from a failed verdict**: kind `rework`,

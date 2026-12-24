@@ -1,6 +1,6 @@
 {
   "name": "serenedge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "SerenEdge delivery platform: plan iterations, build them with builder and reviewer agents, and keep the knowledge base, from your coding agent.",
   "author": {
     "name": "SerenEdge"

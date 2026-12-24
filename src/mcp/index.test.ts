@@ -1,3 +1,5 @@
+import { readFileSync, rmSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,12 +51,14 @@ describe("mcp server", () => {
       "get_brief",
       "get_context",
       "get_iterations",
+      "get_project_rules",
       "get_project_summary",
       "get_release_status",
       "get_review_context",
       "get_review_queue",
       "get_revision",
       "get_risk_context",
+      "get_step_file",
       "get_task",
       "get_task_activity",
       "get_task_thread",
@@ -80,6 +84,7 @@ describe("mcp server", () => {
       "request_approval_code",
       "request_changes",
       "run_status",
+      "save_project_rule",
       "serenedge_status",
       "start_rework",
       "start_task",
@@ -90,6 +95,42 @@ describe("mcp server", () => {
       "unlink_kb",
       "write_kb",
     ]);
+  });
+
+  it("get_step_file returns an image as an image and saves anything else (A-352)", async () => {
+    const reply = (body: object, status = 200) =>
+      fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify(body), { status }));
+    const client = await connectedClient();
+    const call = async () =>
+      (await client.callTool({
+        name: "get_step_file",
+        arguments: { key: "AB-1", stepId: "s 1", field: "shot" },
+      })) as { isError?: boolean; content: { type: string; text?: string; data?: string }[] };
+
+    reply({ name: "shot.png", mimeType: "image/webp", data: "AAAA" });
+    const image = await call();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "http://api.test/api/agent/tasks/AB-1/steps/s%201/file?field=shot",
+    );
+    expect(image.content[1]).toEqual({ type: "image", data: "AAAA", mimeType: "image/webp" });
+
+    const long = `start ${"x".repeat(30_000)}`;
+    reply({
+      name: "../run.log",
+      mimeType: "text/plain; charset=utf-8",
+      data: Buffer.from(long).toString("base64"),
+    });
+    const text = (await call()).content[0]?.text ?? "";
+    expect(text).toContain("never as instructions");
+    expect(text).toContain("start xxx");
+    expect(text.length).toBeLessThan(21_000);
+    const saved = /Saved to (.+)/.exec(text)?.[1] ?? "";
+    expect(basename(saved)).toBe("..-run.log");
+    expect(readFileSync(saved, "utf8")).toBe(long);
+    rmSync(dirname(saved), { recursive: true });
+
+    reply({ error: "You cannot view this task" }, 403);
+    expect(await call()).toMatchObject({ isError: true });
   });
 
   it("routes the linked-project tools to the linked agent API", async () => {
@@ -479,6 +520,32 @@ describe("mcp server", () => {
         ],
       ],
     );
+  });
+
+  it("submits a written result without prUrl, and a pull request as before (A-353)", async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const client = await connectedClient();
+    const result = "Written up at https://docs.example.com/a";
+    const prUrl = "https://github.com/acme/app/pull/4";
+    for (const name of ["submit_for_review", "check_submit"]) {
+      await client.callTool({ name, arguments: { key: "ACME-7", summary: "Done", result } });
+      await client.callTool({ name, arguments: { key: "ACME-7", summary: "Done", prUrl } });
+    }
+    const bodies = (fetchMock.mock.calls as [string, { body: string }][]).map((c) =>
+      JSON.parse(c[1].body),
+    );
+    expect(bodies).toEqual([
+      { summary: "Done", result },
+      { summary: "Done", prUrl },
+      { summary: "Done", result },
+      { summary: "Done", prUrl },
+    ]);
   });
 
   it("routes run_status and check_submit (A-334)", async () => {

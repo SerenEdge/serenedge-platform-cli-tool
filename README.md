@@ -110,9 +110,11 @@ For Claude Code, `install claude-code` copies the plugin locally, registers it a
 | ---------------------- | --------------------------------------------------------------------- |
 | `/serenedge:plan`      | Draft or change the task plan as a draft a person approves (Project Head). |
 | `/serenedge:run`       | Build the open iteration's tasks with the builder and reviewer agents until nothing is workable. |
-| `/serenedge:kb`        | Add to, update or ask the project knowledge base, or ask linked projects. |
+| `/serenedge:kb`        | Remember or forget a project rule, add to, update or ask the project knowledge base, or ask linked projects. |
 | `/serenedge:project`   | Show or switch the project this repo is mapped to.                    |
 | `/serenedge:setup`     | Set up SerenEdge on this machine and map this repo to a project.      |
+
+Project rules are the owner's standing instructions for a project. Tell your agent "remember that ..." to save one. The plugin loads them at the start of every session, and `serenedge rules` prints them.
 
 The plugin also ships two subagents, `builder` and `reviewer`, that `/serenedge:run` drives. The v1 commands (`next`, `done`, `rework`, `context`, `ask`, `revise`, `update`, `risk`, `linked`, `release`, `auto`, `graph`, `review`) are gone in 1.4.0. The Codex pack stays on the v1 flow.
 

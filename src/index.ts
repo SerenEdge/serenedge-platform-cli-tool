@@ -27,6 +27,7 @@ import { agentFetch, cliVersion, PACKAGE_ROOT } from "./api.js";
 import { runCi } from "./ci.js";
 import {
   clearConfig,
+  clearSavedRules,
   configDir,
   configForLogin,
   configLocation,
@@ -44,6 +45,7 @@ import {
   renderRepoBlock,
   repoBlockState,
 } from "./repo-block.js";
+import { rulesCmd } from "./rules.js";
 import { buildStatus } from "./status.js";
 import { detectSuperpowers, SUPERPOWERS_INSTALL } from "./superpowers.js";
 
@@ -126,6 +128,7 @@ async function login(opts: { url?: string }): Promise<void> {
       }
       // configForLogin carries the existing per-repo project map forward, so
       // a re-login does not unmap every repo on the machine.
+      clearSavedRules();
       writeConfig(configForLogin({ url, token: body.access_token, user }));
       spin.stop("Approved");
       p.outro(`Signed in. Token stored at ${configLocation()}`);
@@ -757,6 +760,12 @@ project
   .argument("<slug>", "Project slug")
   .description("Map this repo to a project")
   .action(projectUseCmd);
+
+program
+  .command("rules")
+  .description("Print the project rules: the owner's standing instructions for every agent")
+  .option("--hook", "For the session hook: print only what an agent needs, never fail")
+  .action(rulesCmd);
 
 const env = program.command("env").description("Environment registry helpers");
 env

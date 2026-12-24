@@ -11,6 +11,9 @@ Before the loop, run `serenedge status --json`. If the command fails, say so
 and stop. If `superpowers` is `missing`, tell the person to run
 `claude plugin install superpowers@claude-plugins-official` and stop.
 
+Call `get_project_rules` and follow it for the whole run: the owner's standing
+instructions. Builders and reviewers get the same rules with their task.
+
 ## Orchestrator rules
 
 - You never write code yourself: no file edits, no commits, no `serenedge ci`
@@ -39,7 +42,7 @@ and stop. If `superpowers` is `missing`, tell the person to run
 1. Call `run_status`. It gives `iteration` (the open iteration's number and
    goal) and the lists `rework`, `inProgress`, `ready`, `parked`,
    `resumable` and `awaitingApproval`. Each row has `key`, `title`, `type`,
-   `status`, `paths`, `humanState` and `points`.
+   `status`, `delivery`, `paths`, `humanState` and `points`.
 2. Fill free slots, up to 3 builders at once, taking tasks in this order:
    1. `rework`: tasks a reviewer or person sent back. Rework first.
    2. `resumable`: parked tasks whose proof the person sent. When its
@@ -48,10 +51,16 @@ and stop. If `superpowers` is `missing`, tell the person to run
       broken proof: a failed check (`step_failed`) is recorded and sends the
       step back to the person, and the task waits on them. When the proof
       works the reviewer reports `step_ok` (the platform does not record a
-      pass from the task's own assignee, so nothing is recorded): dispatch
+      pass from an agent of the task's own assignee, so nothing is recorded).
+      Tell the person that the pass still has to be recorded on the step
+      page before the task can be done: by someone else with review rights,
+      or by the project owner on their own proof when the project setting
+      "Owner can review their own work" is on. Do not wait for it: dispatch
       the builder in mode `resume`, saying the reviewer already verified the
       proof. The builder calls `start_task` again, which ends the park. When
-      `humanState` is `checked`, dispatch the builder the same way.
+      `humanState` is `checked`, dispatch the builder the same way. When it
+      is `none`, a plan change removed the step: dispatch the builder in mode
+      `resume`, saying the task has no human step any more.
       Check each step once per submission. Before a step check, call
       `get_task_activity` and note, for each step, the time of its latest
       `manual_step` event with state `submitted`. A step whose check failed
@@ -71,14 +80,15 @@ and stop. If `superpowers` is `missing`, tell the person to run
    same, one is a folder that holds the other, or a glob matches the other;
    when unsure, treat them as overlapping. The rule is: empty paths run alone.
    Start a task with empty `paths` only when no builder is running, and start
-   nothing else beside it.
+   nothing else beside it. A task whose `delivery` is `result` changes no
+   files: its paths never overlap and it may run beside any other.
 3. Dispatch each builder with the Agent tool: the `builder` agent
    (`subagent_type: "serenedge:builder"`), `isolation: "worktree"`, in the
    background, with a prompt that gives the task key, the mode (`start`,
    `resume` or `rework`) and the project slug. Several Agent calls in one
    message start builders side by side. Tell the person which tasks started.
 4. When a builder finishes, read the first line of its report:
-   - `submitted <KEY> <PR URL>`: dispatch the `reviewer` agent
+   - `submitted <KEY> <PR URL>` or `submitted <KEY> result`: dispatch the `reviewer` agent
      (`subagent_type: "serenedge:reviewer"`, no worktree needed) for that
      key in review mode. A recorded pass leaves the task waiting for the
      person; a recorded fail sends it back to rework at once with the
@@ -138,10 +148,11 @@ task you can claim and no `resumable` task you have not already handled.
 Print a summary with three lists:
 
 - **Done and waiting for approval**: every `awaitingApproval` task, with its
-  PR URL and the reviewer's verdict.
+  PR URL (or "written result, no pull request") and the reviewer's verdict.
 - **Waiting on you**: every `parked` task with its step URL, every step
   whose proof check failed, with what to fix (it is checked again once a
-  newer submission shows up), every task whose verdict was refused, with the
+  newer submission shows up), every step URL that got `step_ok` and has no
+  recorded check yet, every task whose verdict was refused, with the
   reason, and every `inProgress` task you were told to leave alone.
 - **Stuck**: every task you or a builder flagged, with the reason, and any
   claim that was refused.
@@ -163,6 +174,9 @@ they ask you in this chat to approve a task that waits for approval:
 3. Ask the person with AskUserQuestion to type the code they see there.
 4. Call `approve_and_merge` with the task, the `head_sha` as `headSha`, a
    one-paragraph summary and exactly the code the person typed.
+
+On a task with `delivery` `result` the same call approves its written result
+and finishes it; nothing is merged.
 
 The person types the code: never type the code yourself, and never guess,
 make up or reuse one. Never open SerenEdge pages with browser or computer-use

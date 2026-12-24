@@ -15,7 +15,7 @@
     ],
     "SessionStart": [
       {
-        "matcher": "startup|clear",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
@@ -23,6 +23,13 @@
             "shell": "bash",
             "async": false,
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/project-rules.sh\"",
+            "shell": "bash",
+            "async": false,
+            "timeout": 8
           }
         ]
       }

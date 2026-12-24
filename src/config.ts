@@ -138,6 +138,7 @@ export function recordAuthResult(ok: boolean): void {
       writeConfig(rest);
       return;
     }
+    clearSavedRules();
     if (config.tokenRejectedAt) return;
     writeConfig({ ...config, tokenRejectedAt: new Date().toISOString() });
   } catch {
@@ -159,7 +160,22 @@ export function recordMinCliVersion(min: string): void {
   }
 }
 
+/** Where the last project rules are kept for offline use (A-356). */
+export function rulesDir(): string {
+  return join(configDir(), "rules");
+}
+
+/** Another account, or none, must not see what this one was allowed to read. */
+export function clearSavedRules(): void {
+  try {
+    rmSync(rulesDir(), { recursive: true, force: true });
+  } catch {
+    // Best effort: a saved copy is only read for the same server and project.
+  }
+}
+
 export function clearConfig(): boolean {
+  clearSavedRules();
   try {
     rmSync(configPath());
     return true;

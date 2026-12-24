@@ -50,6 +50,8 @@ case "$state" in
     echo "draft a person approves, /serenedge:run builds the ready tasks with builder"
     echo "and reviewer agents, /serenedge:kb adds to or asks the knowledge base."
     echo "Switch project with /serenedge:project."
+    echo "When the user asks to remember something for this project, or says from now"
+    echo "on, always or never, save it as a project rule with /serenedge:kb remember."
     ;;
 esac
 exit 0

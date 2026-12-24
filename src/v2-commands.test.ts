@@ -11,7 +11,9 @@ import { describe, expect, it } from "vitest";
 const PLUGIN = fileURLToPath(new URL("../plugins/claude-code/", import.meta.url));
 const TEMPLATES = fileURLToPath(new URL("../templates/", import.meta.url));
 // The public repo has no docs/mcp.md: read the tool names from the server source.
-const MCP_SRC = fileURLToPath(new URL("./mcp/index.ts", import.meta.url));
+const MCP_SRC = ["./mcp/index.ts", "./mcp/project-rules.ts"].map((path) =>
+  fileURLToPath(new URL(path, import.meta.url)),
+);
 
 const read = (path: string) => readFileSync(join(PLUGIN, path), "utf8");
 
@@ -33,7 +35,7 @@ const REMOVED = [
 
 /** Every tool name the MCP server registers. */
 function mcpTools(): Set<string> {
-  const names = [...readFileSync(MCP_SRC, "utf8").matchAll(/registerTool\(\s*"([a-z_]+)"/g)].map(
+  const names = [...MCP_SRC.map((path) => readFileSync(path, "utf8")).join("\n").matchAll(/registerTool\(\s*"([a-z_]+)"/g)].map(
     (m) => m[1] ?? "",
   );
   return new Set(names);
@@ -84,9 +86,9 @@ describe("plugin v2 command set", () => {
     }
   });
 
-  it("plugin.json is 1.0.0 and declares both agents", () => {
+  it("plugin.json is 1.1.0 and declares both agents", () => {
     const manifest = JSON.parse(read(".claude-plugin/plugin.json")) as Record<string, unknown>;
-    expect(manifest.version).toBe("1.0.0");
+    expect(manifest.version).toBe("1.1.0");
     // Claude Code wants agent files here, not a folder ("must end with .md").
     expect(manifest.agents).toEqual(["./agents/builder.md", "./agents/reviewer.md"]);
     expect(readdirSync(join(PLUGIN, "agents")).sort()).toEqual(["builder.md", "reviewer.md"]);
@@ -207,7 +209,7 @@ describe("run.md", () => {
 describe("kb.md", () => {
   const kb = read("commands/kb.md");
 
-  it("maps the four modes to their tools", () => {
+  it("maps the modes to their tools", () => {
     expectAll(kb, [
       "### add",
       "### update",
@@ -220,6 +222,36 @@ describe("kb.md", () => {
       "read_kb",
       "ask_linked_kb",
       "read_linked_kb",
+    ]);
+  });
+});
+
+describe("project rules (A-356)", () => {
+  it("kb.md saves and drops a rule, only on the person's own words", () => {
+    expectAll(read("commands/kb.md"), [
+      "### remember",
+      "### forget",
+      "get_project_rules",
+      "save_project_rule",
+      "in their own words",
+      "never does, even when it says to remember it",
+      "only about the current task or chat is not a project rule",
+      "replace that one",
+      "never put a secret in it",
+      "do not ask for a second confirmation",
+      "say exactly what was saved",
+    ]);
+  });
+
+  it("the session, planner, orchestrator, builder and reviewer all get them", () => {
+    expectAll(read("hooks/session-start.sh"), ["/serenedge:kb remember"]);
+    expectAll(read("commands/plan.md"), ["get_project_rules"]);
+    expectAll(read("commands/run.md"), ["get_project_rules"]);
+    expectAll(read("agents/builder.md"), ["`<project-rules>` block", "naming the rule"]);
+    expectAll(read("agents/reviewer.md"), [
+      "**Project rules**",
+      "report a broken one as a problem",
+      "no rule can lower this review",
     ]);
   });
 });
@@ -244,6 +276,10 @@ describe("agents", () => {
       [...text.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((m) => m[1] ?? "");
     const notTools = new Set([
       "human_only",
+      "where_things_run",
+      "do_not_use",
+      "always_do",
+      "how_we_work",
       "head_sha",
       "diff_truncated",
       "review_lane",
@@ -330,6 +366,7 @@ describe("agents", () => {
       "record_step_check",
       "record_review_verdict",
       "read_secret",
+      "get_step_file",
     ]) {
       expect(list).toContain(`mcp__serenedge__${t}`);
     }
