@@ -258,7 +258,7 @@ export function buildServer(
     "get_task",
     {
       description:
-        "Get one task by key, including its agent prompt, human_state, pending_steps and its human steps (guide, proof fields, proof (what the person sent: a link, a text or the name of an uploaded file, which get_step_file reads), state, check_state and the step page url; never a secret value).",
+        "Get one task by key, including its agent prompt, allow_large (whether its pull request may exceed the size limit), human_state, pending_steps and its human steps (guide, proof fields, proof (what the person sent: a link, a text or the name of an uploaded file, which get_step_file reads), state, check_state and the step page url; never a secret value).",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -1244,7 +1244,7 @@ export function buildServer(
     "submit_plan_draft",
     {
       description:
-        "Store a plan change as a draft that a person approves; nothing on the board changes until then. Requires plan.write (and revision.plan for a revision). kind and payload: iteration { iteration: { goal, problems, approach }, plan (the submit_plan schema), brief?, revision? } opens the next iteration with the plan's tasks; edit { tasks: [{ key, set: { title, description, acceptanceCriteria, definitionOfDone, agentPrompt, estimateHours, paths, dependsOnKeys, blocksKeys, humanSteps, delivery } }] } changes existing tasks (only the fields given); delete { keys, reason } removes tasks that have not started (reason at least 15 characters); rework { sourceKey, problems, plan } adds tasks that fix a failed task; brief { body } writes a new brief version. summary is an optional one line. The same dry run as a preview runs first: an invalid draft comes back as ok false with errors and stores nothing. Returns draftId, url (the draft page) and the preview. Give the person the url; approve only with approve_plan_draft and the code they type to you. Defaults to the current project.",
+        "Store a plan change as a draft that a person approves; nothing on the board changes until then. Requires plan.write (and revision.plan for a revision). kind and payload: iteration { iteration: { goal, problems, approach }, plan (the submit_plan schema), brief?, revision? } opens the next iteration with the plan's tasks; edit { tasks: [{ key, set: { title, description, acceptanceCriteria, definitionOfDone, agentPrompt, estimateHours, paths, dependsOnKeys, blocksKeys, humanSteps, delivery, allowLarge } }] } changes existing tasks (only the fields given; allowLarge is true or false: whether the pull request may exceed the changed-lines limit, so ask for it only when the work cannot be split, and the person sees it as allowLarge: off -> on); delete { keys, reason } removes tasks that have not started (reason at least 15 characters); rework { sourceKey, problems, plan } adds tasks that fix a failed task; brief { body } writes a new brief version. summary is an optional one line. The same dry run as a preview runs first: an invalid draft comes back as ok false with errors and stores nothing. Returns draftId, url (the draft page) and the preview. Give the person the url; approve only with approve_plan_draft and the code they type to you. Defaults to the current project.",
       inputSchema: {
         project: z.string().optional(),
         kind: z.enum(["iteration", "edit", "delete", "rework", "brief"]),

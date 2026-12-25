@@ -158,8 +158,9 @@ Only when the work is really finished:
    `prUrl`, `dodChecks`, `dependsOnKeys`, `kbReconfirm` or `kbWaiverReason`).
    Fix every item in `missing` and call it again until `ok` is true.
 7. Call `submit_for_review` with those fields. If it says the pull request is
-   too large, do not trim tests to fit: call `flag_blocked` saying the task
-   needs splitting and report `blocked`.
+   too large or changes CI files, do not trim tests to fit and do not call
+   `flag_blocked`: the platform has already moved the task to Stuck and asked a
+   person to allow it. Report `blocked` with that reason.
 
 ## 6. Done, on a task with `delivery` `result`
 

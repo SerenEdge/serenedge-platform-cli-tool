@@ -86,9 +86,9 @@ describe("plugin v2 command set", () => {
     }
   });
 
-  it("plugin.json is 1.2.0 and declares both agents", () => {
+  it("plugin.json is 1.2.1 and declares both agents", () => {
     const manifest = JSON.parse(read(".claude-plugin/plugin.json")) as Record<string, unknown>;
-    expect(manifest.version).toBe("1.2.0");
+    expect(manifest.version).toBe("1.2.1");
     // Claude Code wants agent files here, not a folder ("must end with .md").
     expect(manifest.agents).toEqual(["./agents/builder.md", "./agents/reviewer.md"]);
     expect(readdirSync(join(PLUGIN, "agents")).sort()).toEqual(["builder.md", "reviewer.md"]);

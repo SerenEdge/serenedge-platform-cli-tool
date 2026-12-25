@@ -174,8 +174,9 @@ once for each reason; if the task is still held, list it as Stuck.
   reason reports `ci_failed` with the step and an excerpt. Call `flag_blocked`
   with the key, the step and the excerpt, free the slot and list the task as
   Stuck. Do not dispatch it again in this run.
-- A builder that reports `blocked` already called `flag_blocked`. Free the
-  slot and list it as Stuck.
+- A builder that reports `blocked` already called `flag_blocked`, or the
+  platform moved the task to Stuck when it refused the submit. Free the slot
+  and list it as Stuck.
 - A builder that ends with no clear status: call `get_task` for the key. If
   the task is in review, dispatch the reviewer. Otherwise call `flag_blocked`
   with what the builder reported, free the slot and list it as Stuck.
