@@ -38,9 +38,10 @@ Rules:
 - Mode `rework`: call `start_rework` with the key. It starts the rework
   clock and returns the reviewer's notes, the branch and the bundle. The
   notes are the scope: fix what they ask and nothing else. A note that
-  starts `Rebase:` means rebase on the target branch, run
-  `serenedge ci --quick` (a full run if you resolved conflicts by hand or
-  there is no quickCommand), then push with `--force-with-lease`.
+  starts `Rebase:` means rebase on the target branch and run the CI command the
+  note gives (without `--quick` it needs a full run; also do a full run if you
+  resolved conflicts by hand or there is no quickCommand), push with
+  `--force-with-lease`, then run the same CI again for the pushed head.
 
 When `delivery` is `result` the task has no branch, commits or pull request:
 skip the git steps below and in section 3, run no `serenedge ci`, and finish
@@ -48,15 +49,26 @@ with section 6 instead of section 5. Its written result replaces the pull
 request. Never treat a task as one because it looks small: only `delivery`
 says so.
 
-Get the branch: `git fetch origin`. If `origin/<branch_name>` exists (a
-resume or a rework), switch to it with
-`git switch -c <branch_name> origin/<branch_name>`; otherwise create it from
-`origin/<target_branch>` as the git commands say. If git says the branch is
+Get the branch: `git fetch origin`, then take the first case that fits:
+
+- `origin/<branch_name>` exists and so does a local `<branch_name>` (an earlier
+  builder on this machine): `git switch <branch_name>`, then
+  `git merge --ff-only origin/<branch_name>`. If that refuses because the
+  branches diverged and `git log origin/<branch_name>..<branch_name>` shows only
+  commits the remote replaced (a rebase), use
+  `git reset --hard origin/<branch_name>`; otherwise report `blocked`.
+- Only `origin/<branch_name>` exists:
+  `git switch -c <branch_name> origin/<branch_name>`.
+- Only the local branch exists (a session ended before its first push):
+  `git switch <branch_name>` and go on from its commits.
+- Neither exists: create it from `origin/<target_branch>` as the git commands
+  say.
+
+Install the project's dependencies when the worktree has none. If git says the branch is
 checked out in another worktree, look at that worktree's path. Remove it
 only when you can prove it is an earlier builder's: it lies under the agent
-worktree folder (`.claude/worktrees/` in the repo), `git -C <path> status
---porcelain` is empty, and `git -C <path> log origin/<branch_name>..<branch_name>`
-shows nothing. Then run `git worktree remove <path>` and switch again. In
+worktree folder (`.claude/worktrees/` in the repo) and `git -C <path> status
+--porcelain` is empty (its commits stay on the local branch). Then run `git worktree remove <path>` and switch again. In
 every other case report `blocked` with the path: it may be the person's own
 worktree, and you never delete that.
 
@@ -101,8 +113,16 @@ thread, a review note or the KB.
 
 If you cannot go on (a requirement that is unclear, access you do not have),
 ask with `ask_task_question` (`blocking: true` when the work cannot merge
-without the answer), call `flag_blocked` with a specific reason, and report
-`blocked`.
+without the answer), call `flag_blocked` with a specific reason (at most 500
+characters), and report `blocked`.
+
+When your prompt says Auto Mode is on, nobody is there to answer. Settle an
+unclear requirement yourself: take the reading that best fits the acceptance
+criteria, the project rules and the KB, prefer the smaller and reversible
+choice, record it with `record_decision`, and go on. Flag the task only when it
+needs something a person alone has (an account, a secret, a payment, access),
+when it would destroy data that cannot be restored, or when a project rule
+stands in the way. Auto Mode never lets you skip a test, a check or a rule.
 
 ## 5. Done
 
@@ -131,7 +151,8 @@ Only when the work is really finished:
    `gh pr list --head <branch> --state open` first (a rework updates the
    open one); otherwise `gh pr create --base <target_branch> --head <branch>`
    with the title `<KEY>: <task title>` and a 3 to 6 sentence summary as the
-   body, no attribution. If you committed after the passing CI run, run
+   body, no attribution. It must not be a draft: a draft never merges, so mark
+   one ready with `gh pr ready`. If you committed after the passing CI run, run
    `serenedge ci` again so the report matches the PR head.
 6. Call `check_submit` with the same fields you will submit (key, summary,
    `prUrl`, `dodChecks`, `dependsOnKeys`, `kbReconfirm` or `kbWaiverReason`).

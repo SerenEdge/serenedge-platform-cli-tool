@@ -301,7 +301,7 @@ export function buildServer(
     "start_rework",
     {
       description:
-        "Pick up a task the reviewer sent back for changes (list_my_tasks shows rework_pending: true). Starts the rework countdown, whose hours the reviewer set, at the moment you call it, and returns the reviewer's notes, the rework deadline, the git commands and the task bundle. Calling it again does not restart the clock.",
+        "Pick up a task the reviewer sent back for changes (list_my_tasks shows rework_pending: true), or your task in review that the platform asked to rebase. Starts the rework countdown, whose hours the reviewer set, at the moment you call it, and returns the reviewer's notes, the rework deadline, the git commands and the task bundle. Calling it again does not restart the clock.",
       inputSchema: { key: z.string() },
     },
     async ({ key }) => {
@@ -410,7 +410,7 @@ export function buildServer(
     "record_step_check",
     {
       description:
-        "Record whether a submitted human step's proof works (the token authenticates, the URL responds, the uploaded file or text shows the result), checked with read_secret and get_step_file where needed. ok false keeps the task out of review and sends the step back to the assignee with your note. ok true on an in_progress task parked on its steps resumes it once no step waits for a person (it leaves run_status parked and resumable). The note (at least 10 characters) says how you checked; never put a secret value in it. Recording ok false needs task.claim or task.review; recording ok true needs task.review and must come from someone other than the task's assignee and the person who sent the proof. Refused on a task you cannot view or a done task.",
+        "Record whether a submitted human step's proof works (the token authenticates, the URL responds, the uploaded file or text shows the result), checked with read_secret and get_step_file where needed. ok false keeps the task out of review and sends the step back to the assignee with your note. ok true on an in_progress task parked on its steps resumes it once no step waits for a person (it leaves run_status parked and resumable). The note (at least 10 characters) says how you checked; never put a secret value in it. Recording ok false needs task.claim or task.review; recording ok true needs task.review and must come from someone other than the task's assignee and the person who sent the proof, except in Auto Mode. Refused on a task you cannot view or a done task.",
       inputSchema: { key: z.string(), stepId: z.string(), ok: z.boolean(), note: z.string() },
     },
     async ({ key, stepId, ok, note }) => {
@@ -513,7 +513,7 @@ export function buildServer(
     "record_review_verdict",
     {
       description:
-        "Reviewer subagent: record your verdict on the task's current head (headSha from get_review_context, or none when it returned no head_sha). Advice only: it never approves or merges; a person approves. verdict pass with checked (what you checked: acceptance criteria, DoD, KB, security checklist) leaves the task waiting for a person. verdict fail needs problems (one line each, specific: what is wrong and where) and sends the task back to rework at once with the problems on its thread. A verdict for an old head is refused: read the context again.",
+        "Reviewer subagent: record your verdict on the task's current head (headSha from get_review_context, or none when it returned no head_sha). It never approves or merges: a person approves, or in Auto Mode the platform does on your pass, with no person looking. verdict pass with checked (what you checked: acceptance criteria, DoD, KB, security checklist; Auto Mode needs at least one) leaves the task waiting for that approval. verdict fail needs problems (one line each, specific: what is wrong and where) and sends the task back to rework at once with the problems on its thread. A verdict for an old head is refused: read the context again.",
       inputSchema: {
         project: z.string().optional(),
         key: z.string(),
@@ -1325,7 +1325,7 @@ export function buildServer(
     "run_status",
     {
       description:
-        "What you can work on now in the project, for an orchestrator: iteration (the open one's number and goal), rework (your tasks sent back and not picked up: start_rework them first), inProgress (your assigned or in_progress tasks), ready (tasks nobody holds that your permissions let you claim and work, from the open iteration unless it has none; human-only tasks are left out), parked (your tasks an agent parked on a human step and has not resumed), resumable (parked tasks whose proof is in: resume each with start_task, which takes it out of parked and resumable; an agent's passed record_step_check does the same) and awaitingApproval (your tasks in review, waiting for a person). Each row: key, title, type, status, paths (the files it likely changes: its plan paths and its KB entries' codePaths; empty means it could touch anything), delivery (result: no branch or pull request, so its paths never collide), humanState and points. Run two tasks side by side only when their paths do not overlap; a task with empty paths runs alone. A task another person holds is never offered. Defaults to the current project.",
+        "What you can work on now in the project, for an orchestrator: autoMode (true: the platform approves and merges on the reviewer agent's pass, with no person), iteration (the open one's number and goal), rework (your tasks sent back and not picked up, and those in review the platform asked to rebase: start_rework them first), inProgress (your assigned or in_progress tasks), ready (tasks nobody holds that your permissions let you claim and work, from the open iteration unless it has none; human-only tasks are left out), parked (your tasks an agent parked on a human step and has not resumed), resumable (parked tasks whose proof is in for the step they parked on: resume each with start_task, which takes it out of parked and resumable; an agent's passed record_step_check does the same) and awaitingApproval (your tasks in review, waiting for an approval, and in Auto Mode, when you may review, those of people who may not; these rows also have verdict, the reviewer agent's pass or fail on the current version or null when it needs a review, and prUrl). Each row: key, title, type, status, blockedReason (why it is flagged as needing a human, or null), paths (the files it likely changes: its plan paths, or its KB entries' codePaths when it has none; empty means it could touch anything), delivery (result: no branch or pull request, so its paths never collide), humanState and points. Run two tasks side by side only when their paths do not overlap; a task with empty paths runs alone. A task another person holds is never offered. Defaults to the current project.",
       inputSchema: { project: z.string().optional() },
     },
     async ({ project }) => {

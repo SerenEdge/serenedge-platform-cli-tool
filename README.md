@@ -116,6 +116,8 @@ For Claude Code, `install claude-code` copies the plugin locally, registers it a
 
 Project rules are the owner's standing instructions for a project. Tell your agent "remember that ..." to save one. The plugin loads them at the start of every session, and `serenedge rules` prints them.
 
+When the project owner turns on Auto Mode (Settings, People on the web), the platform approves and merges each task the reviewer agent passes, once every check passes. `/serenedge:run` then waits for those merges and goes on with the tasks they make ready. Needs CLI 1.6.0.
+
 The plugin also ships two subagents, `builder` and `reviewer`, that `/serenedge:run` drives. The v1 commands (`next`, `done`, `rework`, `context`, `ask`, `revise`, `update`, `risk`, `linked`, `release`, `auto`, `graph`, `review`) are gone in 1.4.0. The Codex pack stays on the v1 flow.
 
 Other commands:
