@@ -86,9 +86,9 @@ describe("plugin v2 command set", () => {
     }
   });
 
-  it("plugin.json is 1.2.1 and declares both agents", () => {
+  it("plugin.json is 1.3.0 and declares both agents", () => {
     const manifest = JSON.parse(read(".claude-plugin/plugin.json")) as Record<string, unknown>;
-    expect(manifest.version).toBe("1.2.1");
+    expect(manifest.version).toBe("1.3.0");
     // Claude Code wants agent files here, not a folder ("must end with .md").
     expect(manifest.agents).toEqual(["./agents/builder.md", "./agents/reviewer.md"]);
     expect(readdirSync(join(PLUGIN, "agents")).sort()).toEqual(["builder.md", "reviewer.md"]);
@@ -149,6 +149,21 @@ describe("plan.md", () => {
     ]);
   });
 
+  it("sets a roadmap first and leaves the review to a person (A-375)", () => {
+    expectAll(plan, [
+      "## Which plan is due",
+      "## Set the roadmap",
+      "`next_step`",
+      "kind `roadmap`",
+      "`doneWhen`",
+      "`sizeMin` and `sizeMax`",
+      "3 to 7",
+      "You cannot answer that for them",
+      "`review_note`",
+      "must not list new milestones",
+    ]);
+  });
+
   it("stores plans as drafts, never through submit_plan apply", () => {
     expect(plan).not.toMatch(/apply:\s*true/);
     expect(plan).not.toContain("gh pr create");
@@ -181,6 +196,10 @@ describe("run.md", () => {
       ...APPROVAL_RULE,
       ...NO_SELF_APPROVAL,
     ]);
+  });
+
+  it("ends with the next planning step, and never takes it itself (A-375)", () => {
+    expectAll(run, ["`next_step`", "it is time to plan", "You never answer the review"]);
   });
 
   it("reads run_status by its camelCase lists", () => {
@@ -309,6 +328,12 @@ describe("agents", () => {
       "cannot_judge",
       "step_ok",
       "step_failed",
+      // A-375: fields and kinds of the next planning step.
+      "next_step",
+      "review_note",
+      "set_roadmap",
+      "approve_draft",
+      "goal_reached",
     ]);
     for (const file of [
       "commands/plan.md",

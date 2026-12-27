@@ -218,7 +218,7 @@ Stop when no builder or reviewer is running and `run_status` offers nothing
 you can work: no `rework`, no `inProgress` task you may dispatch, no `ready`
 task you can claim, no `resumable` task you have not already handled, no
 `awaitingApproval` task to review and, in Auto Mode, no merge to wait for.
-Print a summary with these lists:
+Call `run_status` once more and print a summary with these lists:
 
 - **Merged in Auto Mode**: every task that was finished during the run with no
   person looking, with its PR URL. Leave this list out when Auto Mode is off.
@@ -231,6 +231,12 @@ Print a summary with these lists:
   reason, and every `inProgress` task you were told to leave alone.
 - **Stuck**: every task you or a builder flagged, every other row with a
   `blockedReason`, each with the reason, and any claim that was refused.
+- **Next**: the `text` of `next_step` from the last `run_status`, when it is not
+  null. `review`: the iteration is complete, so the person answers at the top of
+  the project's Overview whether its milestone is reached. `plan` or
+  `set_roadmap`: it is time to plan, with `/serenedge:plan`. You never answer
+  the review and never plan the next iteration in this run, also not in Auto
+  Mode.
 
 Name the worktrees the builders left (`git worktree list`) so the person can
 remove them when they no longer need them. Warn them that a leftover

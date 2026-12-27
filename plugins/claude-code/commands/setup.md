@@ -51,5 +51,5 @@ at the first one that fails, telling the user exactly what the error said.
      `/serenedge:setup`. Do not edit those files yourself.
 7. Run `serenedge status` and report the final state in one line.
 
-When this finishes, `/serenedge:plan` plans the next iteration and
+When this finishes, `/serenedge:plan` sets the roadmap and plans the next iteration and
 `/serenedge:run` builds the ready tasks.

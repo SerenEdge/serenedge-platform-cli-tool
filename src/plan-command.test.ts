@@ -26,7 +26,8 @@ describe("plan command", () => {
 
   it("names the draft payloads by kind", () => {
     for (const s of [
-      "{ iteration: { goal, problems, approach }, plan, brief? }",
+      "{ goal, milestones, brief? }",
+      "{ iteration: { goal, problems, approach, milestone? }, plan, brief? }",
       "{ tasks: [{ key, set: { ... } }] }",
       "{ keys, reason }",
       "{ sourceKey, problems, plan }",

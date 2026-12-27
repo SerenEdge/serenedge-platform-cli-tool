@@ -1,5 +1,5 @@
 ---
-description: Plan the next iteration, or change the plan, as a draft a person approves
+description: Set the roadmap, plan the next iteration, or change the plan, as a draft a person approves
 argument-hint: [what to build or change]
 ---
 
@@ -18,13 +18,67 @@ them, and write the ones a task depends on into its `agentPrompt`. If the
 request conflicts with a rule, say so before you draft and let the person
 decide.
 
+## Which plan is due
+
+A project has a roadmap: one final goal and the milestones on the way, each
+with a "done when" and a rough size in iterations. Inside a milestone the work
+goes one iteration at a time. `get_project_summary` returns `roadmap` and
+`next_step`; begin by telling the person the `text` of `next_step`. Its `kind`
+says what to do, unless the person asked for something else:
+
+- `set_roadmap`: there is no roadmap yet. Go to Set the roadmap. Do not draft
+  tasks first.
+- `approve_draft`: a draft already waits. Give the person its page
+  (`list_plan_drafts` has it) and stop, unless they want it changed.
+- `review`: an iteration is finished and a person has to say whether its
+  milestone is reached. You cannot answer that for them. Ask them to answer at
+  the top of the project's Overview, tell them the milestone's `doneWhen`, and
+  wait. Then call `get_project_summary` again and go on with the new step.
+- `plan`: plan one iteration for the milestone it names. Go to Starting point.
+- `goal_reached`: every milestone is reached. Say so. The person completes the
+  project in Settings, Advanced, or asks for a milestone to go on.
+- `null`: the open iteration still has work. Say so and suggest
+  `/serenedge:run`, unless the person asked for a change to the plan.
+
+When neither `roadmap` nor `next_step` is in the answer, the platform is older
+than this command: skip this section and plan one iteration.
+
+## Set the roadmap
+
+1. Read `get_brief`, the KB and the repo, and what the person gave you. On a
+   first plan write the brief too (see Starting point, step 3).
+2. Settle the **final goal** with the person: one or two sentences on what
+   people can do when the project is finished, not a list of features.
+3. Propose 3 to 7 **milestones** in order. Milestones the project already has
+   (`milestones` in `get_project_summary`) are the starting point. Each has:
+   - `name`: a short name for the result, such as Booking, not a phase such as
+     Development.
+   - `doneWhen`: one or two sentences a person can check by using the product.
+   - `sizeMin` and `sizeMax`: how many iterations it takes, 1 to 20. A wide
+     range says you are unsure, which is better than a number you made up.
+   - `targetDate` only when the person gave you a date (`YYYY-MM-DD`).
+   Later milestones may stay rough. Say which ones you are unsure about.
+4. Show the goal and the milestones in a short table and wait for the person's
+   changes.
+5. Submit it: `submit_plan_draft` with kind `roadmap` and the payload
+   `{ goal, milestones, brief? }`. It has no tasks. Then go to Approval. Once it
+   is approved, go on with the first iteration (Starting point).
+
+**Changing a roadmap** is the same draft with the whole new list: the order is
+the order of the list, a milestone you keep carries its `id` from
+`get_project_summary`, and one you leave out is dropped. A reached milestone,
+or one with unfinished tasks, cannot be dropped. Say what changes and what it
+does to the number of iterations before you submit it.
+
 ## Starting point
 
 1. Read where the project stands:
    - `get_brief`: what is being built, for whom and why. `brief` is null
      before the first plan.
-   - `get_iterations`: every iteration, newest first, with its goal, the
-     problems that led to it, the approach, status and outcome.
+   - `get_iterations`: every iteration, newest first, with its milestone, its
+     goal, the problems that led to it, the approach, status, outcome and
+     `review_note`: what the person learned from it. Start the next plan from
+     the newest `review_note`, and carry it into `problems`.
    - `list_plan_drafts` with status `draft`: drafts already waiting for a
      person. Do not draft the same change twice; say what is waiting.
    - `run_status`: the open iteration and what is in progress, parked,
@@ -53,12 +107,18 @@ tasks before they pick. Their pick becomes the iteration's `approach`.
 
 ## Draft
 
-Draft one iteration only: the next part, not the whole project. Call
+Draft one iteration only: the next part, not the whole project. With a roadmap
+it is the next part of the current milestone: pick what brings its `doneWhen`
+closer, and leave the later milestones for their own iterations. When the last
+iteration showed that a size is wrong, say so and offer a roadmap draft with new
+sizes, separately from this one. Call
 `draft_tasks_context` with the picked approach as `intent` for the project's
 conventions, the closest KB entries and an example plan.
 
 The draft is `submit_plan_draft` with kind `iteration` and the payload
-`{ iteration: { goal, problems, approach }, plan, brief? }` (`revision` too
+`{ iteration: { goal, problems, approach, milestone? }, plan, brief? }`
+(`milestone` is the name of the current milestone and may be left out; new tasks
+are filed under it, and the plan must not list new milestones; `revision` too
 when it plans a client revision request, after `get_revision`). `problems` is
 the free text that led to this iteration. Rules for every task in `plan`:
 
@@ -143,13 +203,15 @@ Every change to the plan is a draft too, through `submit_plan_draft`:
   only the fields that change (`title`, `description`, `acceptanceCriteria`,
   `definitionOfDone`, `agentPrompt`, `estimateHours`, `paths`,
   `dependsOnKeys`, `blocksKeys`, `humanSteps`, and `delivery` until the task
-  is in review).
+  is in review). A new `estimateHours` moves the deadline of a claimed task;
+  the preview shows the old and new time.
 - **Delete tasks**: kind `delete`, `{ keys, reason }`, with a reason of at
   least 15 characters. Only tasks that have not started.
 - **Rework from a failed verdict**: kind `rework`,
   `{ sourceKey, problems, plan }`, when a reviewer's problems on a task need
   new tasks (repeated problems, or work bigger than a fix). Read the task's
   thread with `get_task_thread` first.
+- **Change the roadmap**: kind `roadmap`, as in Set the roadmap.
 - **Change the brief**: kind `brief`, `{ body }`, the whole new brief.
 
 A draft that went stale or that the person no longer wants is discarded
@@ -174,6 +236,7 @@ If the approval is refused because the board changed since the draft, draft
 it again.
 
 After approval, report the keys `approve_plan_draft` returned (or that the
-person approved it on the web) and suggest `/serenedge:run` to build them.
+person approved it on the web) and suggest `/serenedge:run` to build them. After
+a roadmap draft there are no keys: go on to plan the first iteration.
 Approving work is always a person's act. Never approve a task in review
 or run `gh pr review --approve`.
