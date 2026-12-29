@@ -20,6 +20,13 @@ decide.
 
 ## Which plan is due
 
+`project.work_mode` is `deadline` or `continuous`. A continuous project is
+developed on and on: it has no deadline, and it always goes on to another
+iteration. Its `milestone` in `next_step` may be null, and a roadmap is
+optional: set or change one only when the person wants one. Never ask for an
+end date, a last milestone or when the project will be finished. When the
+answer has no `work_mode`, treat the project as `deadline`.
+
 A project has a roadmap: one final goal and the milestones on the way, each
 with a "done when" and a rough size in iterations. Inside a milestone the work
 goes one iteration at a time. `get_project_summary` returns `roadmap` and
@@ -27,16 +34,22 @@ goes one iteration at a time. `get_project_summary` returns `roadmap` and
 says what to do, unless the person asked for something else:
 
 - `set_roadmap`: there is no roadmap yet. Go to Set the roadmap. Do not draft
-  tasks first.
+  tasks first. Never given on a continuous project.
 - `approve_draft`: a draft already waits. Give the person its page
   (`list_plan_drafts` has it) and stop, unless they want it changed.
 - `review`: an iteration is finished and a person has to say whether its
   milestone is reached. You cannot answer that for them. Ask them to answer at
   the top of the project's Overview, tell them the milestone's `doneWhen`, and
   wait. Then call `get_project_summary` again and go on with the new step.
+  With a null `milestone` (continuous) there is no milestone to judge: ask
+  them to write there what was learned, and wait the same way.
 - `plan`: plan one iteration for the milestone it names. Go to Starting point.
+  With a null `milestone` (continuous), plan the next iteration from what the
+  person wants next and the last `review_note`, and leave `milestone` out of
+  the draft.
 - `goal_reached`: every milestone is reached. Say so. The person completes the
-  project in Settings, Advanced, or asks for a milestone to go on.
+  project in Settings, Advanced, or asks for a milestone to go on. Never given
+  on a continuous project.
 - `null`: the open iteration still has work. Say so and suggest
   `/serenedge:run`, unless the person asked for a change to the plan.
 
@@ -44,6 +57,11 @@ When neither `roadmap` nor `next_step` is in the answer, the platform is older
 than this command: skip this section and plan one iteration.
 
 ## Set the roadmap
+
+On a continuous project come here only when the person asks for a roadmap or a
+change to one. Its goal says where the product is heading, not when it ends,
+and its milestones take no `targetDate`. `target_date` reads as null there:
+leave `targetDate` out, so a date stored from before is kept.
 
 1. Read `get_brief`, the KB and the repo, and what the person gave you. On a
    first plan write the brief too (see Starting point, step 3).
@@ -117,9 +135,10 @@ conventions, the closest KB entries and an example plan.
 
 The draft is `submit_plan_draft` with kind `iteration` and the payload
 `{ iteration: { goal, problems, approach, milestone? }, plan, brief? }`
-(`milestone` is the name of the current milestone and may be left out; new tasks
-are filed under it, and the plan must not list new milestones; `revision` too
-when it plans a client revision request, after `get_revision`). `problems` is
+(`milestone` is the name of the current milestone and may be left out, and is
+left out when there is none;
+new tasks are filed under it, and the plan must not list new milestones;
+`revision` too when it plans a client revision request, after `get_revision`). `problems` is
 the free text that led to this iteration. Rules for every task in `plan`:
 
 - One task is one reviewable pull request, under 800 changed lines, and a

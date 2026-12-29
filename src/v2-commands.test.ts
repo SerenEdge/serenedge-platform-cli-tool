@@ -86,9 +86,9 @@ describe("plugin v2 command set", () => {
     }
   });
 
-  it("plugin.json is 1.3.0 and declares both agents", () => {
+  it("plugin.json is 1.4.0 and declares both agents", () => {
     const manifest = JSON.parse(read(".claude-plugin/plugin.json")) as Record<string, unknown>;
-    expect(manifest.version).toBe("1.3.0");
+    expect(manifest.version).toBe("1.4.0");
     // Claude Code wants agent files here, not a folder ("must end with .md").
     expect(manifest.agents).toEqual(["./agents/builder.md", "./agents/reviewer.md"]);
     expect(readdirSync(join(PLUGIN, "agents")).sort()).toEqual(["builder.md", "reviewer.md"]);
@@ -164,6 +164,18 @@ describe("plan.md", () => {
     ]);
   });
 
+  it("plans a continuous project on and on, without asking for a roadmap or an end (SERENEDG-6)", () => {
+    expectAll(plan, [
+      "`project.work_mode`",
+      "always goes on to another iteration",
+      "leave `milestone` out of the draft",
+      "a roadmap is optional",
+      "only when the person wants one",
+      "Never ask for an end date",
+      "what was learned",
+    ]);
+  });
+
   it("stores plans as drafts, never through submit_plan apply", () => {
     expect(plan).not.toMatch(/apply:\s*true/);
     expect(plan).not.toContain("gh pr create");
@@ -196,6 +208,10 @@ describe("run.md", () => {
       ...APPROVAL_RULE,
       ...NO_SELF_APPROVAL,
     ]);
+  });
+
+  it("words the review of a step with no milestone (SERENEDG-6)", () => {
+    expectAll(run, ["with no milestone", "what was learned"]);
   });
 
   it("ends with the next planning step, and never takes it itself (A-375)", () => {
@@ -309,6 +325,8 @@ describe("agents", () => {
       "branch_name",
       "definition_of_done",
       "can_plan_write",
+      "work_mode",
+      "target_date",
       "agent_prompt",
       "ci_report",
       "ci_change",

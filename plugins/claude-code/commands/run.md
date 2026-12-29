@@ -233,10 +233,10 @@ Call `run_status` once more and print a summary with these lists:
   `blockedReason`, each with the reason, and any claim that was refused.
 - **Next**: the `text` of `next_step` from the last `run_status`, when it is not
   null. `review`: the iteration is complete, so the person answers at the top of
-  the project's Overview whether its milestone is reached. `plan` or
-  `set_roadmap`: it is time to plan, with `/serenedge:plan`. You never answer
-  the review and never plan the next iteration in this run, also not in Auto
-  Mode.
+  the project's Overview whether its milestone is reached, or, with no milestone
+  (continuous development), what was learned. `plan` or `set_roadmap`: it is
+  time to plan, with `/serenedge:plan`. You never answer the review and never
+  plan the next iteration in this run, also not in Auto Mode.
 
 Name the worktrees the builders left (`git worktree list`) so the person can
 remove them when they no longer need them. Warn them that a leftover
